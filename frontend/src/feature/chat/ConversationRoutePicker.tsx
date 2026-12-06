@@ -99,7 +99,10 @@ export function ConversationRoutePicker({
     retry: false,
   });
   const verified =
-    value.connection_mode === 'direct' || description.data?.compatibility === 'verified';
+    value.connection_mode === 'direct' ||
+    (description.data
+      ? description.data.compatibility === 'verified'
+      : selected?.compatibility === 'verified');
   // The server is the final admission check, including when the catalog changes.
   const ready =
     value.connection_mode === 'direct' ||
@@ -107,10 +110,13 @@ export function ConversationRoutePicker({
   useEffect(() => {
     onReadyChange?.(ready);
   }, [ready, onReadyChange]);
-  const update = (next: ConversationRoute) => {
+  const update = (next: ConversationRoute, preVerified = false) => {
     setError(null);
     onChange(next);
-    onReadyChange?.(next.connection_mode === 'direct');
+    onReadyChange?.(
+      next.connection_mode === 'direct' ||
+        Boolean(next.target_ref && catalog?.status === 'connected' && preVerified),
+    );
   };
   const targets = search.trim()
     ? [...(catalog?.combos ?? []), ...availableModels]
@@ -274,7 +280,10 @@ export function ConversationRoutePicker({
                           disabled={t.compatibility === 'unsupported'}
                           className="mb-1 min-h-11 w-full rounded border border-[#666] px-3 py-2 text-left text-sm disabled:opacity-60"
                           onClick={() => {
-                            update({ ...value, target_kind: t.target_kind, target_ref: t.name });
+                            update(
+                              { ...value, target_kind: t.target_kind, target_ref: t.name },
+                              t.compatibility === 'verified',
+                            );
                             setOpen(false);
                           }}
                         >

@@ -8,14 +8,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConversationRoutePicker } from '@/feature/chat/ConversationRoutePicker';
 import { ConversationPage } from '@/feature/chat/ConversationPage';
 import { defaultRoute } from '@/feature/chat/conversationTypes';
+import { NovoChatPage } from '@/page/NovoChatPage';
+import { useLayoutStore } from '@/store/layoutStore';
 
 const client = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@/hook/useControlPlaneClient', () => ({ useControlPlaneClient: () => client }));
 
-function mount(element: React.ReactNode) {
+function mount(element: React.ReactNode, seedProjects = false) {
   const query = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  if (seedProjects) {
+    query.setQueryData(
+      ['control-plane', 'projects'],
+      [{ id: 'p1', name: 'hydra-orch', canonical_root: 'C:/repo', workspace_id: 'w1' }],
+    );
+  }
   return render(
     <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <QueryClientProvider client={query}>{element}</QueryClientProvider>
@@ -255,5 +263,79 @@ describe('conversation route choices', () => {
       auto_route: true,
     });
     expect(client.request.mock.calls.some(([p]) => p.endsWith('/conversations'))).toBe(false);
+  });
+
+  it('preserves verified OmniRoute readiness after closing NovoChatPage config dialog and allows 1-click return to direct agent account', async () => {
+    const user = userEvent.setup();
+    useLayoutStore.getState().resetLayout();
+    useLayoutStore.getState().selectHierarchy({ projectId: 'p1' });
+    const createdPayloads: unknown[] = [];
+
+    client.request.mockImplementation(async (path: string, options?: { method?: string; body?: unknown }) => {
+      if (path === '/v1/control-plane/conversations' && options?.method === 'POST') {
+        createdPayloads.push(options.body);
+        return { conversation_id: 'conversation-new-omni' };
+      }
+      if (path.includes('/conversation-agents')) {
+        return [{ id: 'codex', name: 'Codex', available: true, authenticated: true }];
+      }
+      if (path.endsWith('/describe')) {
+        const route = options?.body as { target_ref?: string } | undefined;
+        return {
+          compatibility: route?.target_ref === 'Combo Certificado' ? 'verified' : 'unverified',
+          reason: 'ok',
+        };
+      }
+      if (path.includes('/omniroute/combos')) {
+        return {
+          status: 'connected',
+          combos: [
+            {
+              id: 'c-ok',
+              name: 'Combo Certificado',
+              target_kind: 'combo',
+              compatibility: 'verified',
+            },
+          ],
+          models: [],
+          direct_models: [],
+        };
+      }
+      if (path.includes('/projects')) {
+        return [{ id: 'p1', name: 'hydra-orch', canonical_root: 'C:/repo', workspace_id: 'w1' }];
+      }
+      if (path.includes('/areas') || path.includes('/workspaces') || path.includes('/sessions')) {
+        return [];
+      }
+      return { items: [], total: 0 };
+    });
+
+    mount(<NovoChatPage />, true);
+    await user.click(screen.getByRole('button', { name: 'Opções da conversa' }));
+    await user.click(screen.getByRole('radio', { name: 'OmniRoute' }));
+
+    // Without a selected target, Concluir configuração is blocked and Usar Conta do agente is offered
+    expect(screen.getByRole('button', { name: 'Concluir configuração' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Usar Conta do agente' })).toBeEnabled();
+
+    // Selecting an already-verified combo immediately unlocks Concluir configuração and persists after dialog unmount
+    await user.click(screen.getByRole('button', { name: /Modelo ou combo/ }));
+    await user.click(await screen.findByRole('button', { name: /Combo Certificado/ }));
+    const finishBtn = screen.getByRole('button', { name: 'Concluir configuração' });
+    await waitFor(() => expect(finishBtn).toBeEnabled());
+    await user.click(finishBtn);
+
+    await user.type(screen.getByLabelText('Sua mensagem'), 'Testar envio com combo verificado');
+    await user.click(screen.getByRole('button', { name: 'Enviar' }));
+
+    await waitFor(() => expect(createdPayloads).toHaveLength(1));
+    expect(createdPayloads[0]).toMatchObject({
+      project_id: 'p1',
+      route: {
+        connection_mode: 'omniroute',
+        target_kind: 'combo',
+        target_ref: 'Combo Certificado',
+      },
+    });
   });
 });

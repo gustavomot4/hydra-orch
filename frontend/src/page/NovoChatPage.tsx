@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { Send, FolderOpen, ChevronDown } from 'lucide-react';
@@ -86,6 +86,29 @@ export function NovoChatPage({
   const available = agents.data?.filter((agent) => agent.available) ?? [];
   const effectiveExecutor =
     available.find((a) => a.id === executor)?.id ?? available[0]?.id ?? executor;
+  const effectiveRoute = useMemo(
+    () =>
+      routeSelection({
+        ...route,
+        executor: effectiveExecutor as 'codex' | 'claude',
+      }),
+    [route, effectiveExecutor],
+  );
+  const routeDescription = useQuery({
+    queryKey: ['conversation-route-description', effectiveRoute],
+    queryFn: () =>
+      client.request<{ compatibility: string; reason: string }>(
+        '/v1/control-plane/conversation-routes/describe',
+        { method: 'POST', body: effectiveRoute },
+      ),
+    enabled: effectiveRoute.connection_mode === 'omniroute' && Boolean(effectiveRoute.target_ref),
+    staleTime: 30000,
+    retry: false,
+  });
+  const isRouteReady =
+    effectiveRoute.connection_mode === 'direct' ||
+    (Boolean(effectiveRoute.target_ref) &&
+      (routeReady || routeDescription.data?.compatibility === 'verified'));
   useEffect(() => {
     document.title = 'Novo chat · Hydra';
   }, []);
@@ -96,8 +119,36 @@ export function NovoChatPage({
     mutationFn: async () => {
       if (!activeProject) throw new Error('Selecione ou cadastre a pasta do projeto.');
       if (!draft.trim()) throw new Error('Escreva sua mensagem antes de enviar.');
-      if (!routeReady)
-        throw new Error('Escolha um destino disponível e use Testar combinação antes de enviar.');
+      if (!isRouteReady) {
+        if (effectiveRoute.connection_mode === 'omniroute' && effectiveRoute.target_ref) {
+          try {
+            const described = await client.request<{ compatibility: string }>(
+              '/v1/control-plane/conversation-routes/describe',
+              { method: 'POST', body: effectiveRoute },
+            );
+            if (described.compatibility === 'verified') {
+              setRouteReady(true);
+            } else {
+              setConfigOpen(true);
+              throw new Error(
+                'Clique em Testar combinação na janela aberta para validar esta rota do OmniRoute antes de enviar, ou mude para Conta do agente.',
+              );
+            }
+          } catch (err) {
+            setConfigOpen(true);
+            throw err instanceof Error
+              ? err
+              : new Error(
+                  'Clique em Testar combinação para validar esta rota do OmniRoute antes de enviar.',
+                );
+          }
+        } else {
+          setConfigOpen(true);
+          throw new Error(
+            'Escolha um modelo ou combo do OmniRoute na janela aberta (e clique em Testar combinação se solicitado), ou mude a conexão para Conta do agente.',
+          );
+        }
+      }
       if (!attachmentsReady)
         throw new Error('Aguarde o envio dos anexos ou remova os que falharam.');
       const payload = {
@@ -110,13 +161,8 @@ export function NovoChatPage({
         ...(executionMode !== 'single' || autoRoute
           ? { execution_mode: executionMode, auto_route: autoRoute }
           : {}),
-        ...(route.connection_mode !== 'direct' || route.target_ref
-          ? {
-              route: routeSelection({
-                ...route,
-                executor: effectiveExecutor as 'codex' | 'claude',
-              }),
-            }
+        ...(effectiveRoute.connection_mode !== 'direct' || effectiveRoute.target_ref
+          ? { route: effectiveRoute }
           : {}),
       };
       return client.request<{ conversation_id: string }>('/v1/control-plane/conversations', {
@@ -385,7 +431,7 @@ export function NovoChatPage({
           ))}
         </fieldset>
         <ConversationRoutePicker
-          value={{ ...route, executor: effectiveExecutor as 'codex' | 'claude' }}
+          value={effectiveRoute}
           onChange={setRoute}
           onReadyChange={setRouteReady}
           disabled={create.isPending}
@@ -409,10 +455,69 @@ export function NovoChatPage({
           />
           Permitir edições em uma cópia isolada do projeto
         </label>
-        <button type="button" className="chat-save mt-4" onClick={() => setConfigOpen(false)}>
-          Concluir configuração
-        </button>
+        {effectiveRoute.connection_mode === 'omniroute' && !isRouteReady && (
+          <p role="status" className="mt-3 text-xs text-[var(--status-warning)]">
+            {effectiveRoute.target_ref
+              ? 'Esta rota do OmniRoute precisa ser validada em "Testar combinação" acima antes de concluir.'
+              : 'Escolha um modelo ou combo do OmniRoute acima, ou volte para Conta do agente.'}
+          </p>
+        )}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="chat-save"
+            disabled={!isRouteReady}
+            onClick={() => setConfigOpen(false)}
+          >
+            Concluir configuração
+          </button>
+          {effectiveRoute.connection_mode === 'omniroute' && !isRouteReady && (
+            <button
+              type="button"
+              className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm text-[var(--text-primary)]"
+              onClick={() => {
+                setRoute(defaultRoute(effectiveExecutor as 'codex' | 'claude'));
+                setRouteReady(true);
+                setError(null);
+              }}
+            >
+              Usar Conta do agente
+            </button>
+          )}
+        </div>
       </ChatDialog>
+      {effectiveRoute.connection_mode === 'omniroute' && !isRouteReady && (
+        <div
+          role="status"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)]"
+        >
+          <span>
+            {effectiveRoute.target_ref
+              ? `Rota OmniRoute "${effectiveRoute.target_ref}" aguarda validação em Testar combinação.`
+              : 'Conexão OmniRoute selecionada sem modelo ou combo definido.'}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="chat-text-button underline"
+              onClick={() => setConfigOpen(true)}
+            >
+              Escolher / testar rota
+            </button>
+            <button
+              type="button"
+              className="chat-text-button underline"
+              onClick={() => {
+                setRoute(defaultRoute(effectiveExecutor as 'codex' | 'claude'));
+                setRouteReady(true);
+                setError(null);
+              }}
+            >
+              Usar Conta do agente
+            </button>
+          </div>
+        </div>
+      )}
       <div ref={composerRef} className="chat-composer" data-testid="novo-chat-composer-slot">
         {renderComposer ? (
           renderComposer({
