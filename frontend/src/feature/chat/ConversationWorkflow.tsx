@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { HydraSculpture } from '@/component/HydraSculpture';
 
 export type ExecutionMode = 'single' | 'swarm';
 
@@ -37,7 +38,12 @@ export function ConversationWorkflow({
         />
         Coordenar tarefas com agentes
       </label>
-      {mode === 'swarm' && <p>Até quatro tarefas, com verificações e revisão na cópia isolada.</p>}
+      {mode === 'swarm' && (
+        <div className="workflow-swarm-preview">
+          <HydraSculpture variant="swarm" alt="" />
+          <p>Até quatro tarefas, com verificações e revisão na cópia isolada.</p>
+        </div>
+      )}
       <label className="flex min-h-11 cursor-pointer items-center gap-3">
         <input
           type="checkbox"

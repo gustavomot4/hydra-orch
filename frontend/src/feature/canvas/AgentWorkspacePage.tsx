@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useControlPlaneClient } from '@/hook/useControlPlaneClient';
 import { useLayoutStore } from '@/store/layoutStore';
+import { HydraSculpture } from '@/component/HydraSculpture';
 import { PanelResizer } from '@/component/PanelResizer';
 import { ProjectWorkTree } from '@/feature/chat/ProjectWorkTree';
 import { useWorkspaceHierarchy } from '@/hook/useWorkspaceHierarchy';
@@ -228,6 +229,7 @@ export function AgentWorkspacePage() {
         </div>
       ) : error ? (
         <div className="canvas-empty" role="alert">
+          <HydraSculpture variant="failover" className="canvas-hydra-art" />
           <h2>Não foi possível abrir o trabalho</h2>
           <p>Seus registros continuam preservados.</p>
           <button
@@ -243,7 +245,7 @@ export function AgentWorkspacePage() {
         </div>
       ) : !graph.nodes.length ? (
         <div className="canvas-empty">
-          <Network size={44} aria-hidden="true" />
+          <HydraSculpture variant="core" className="canvas-hydra-art" />
           <h2>Uma mesa para seus agentes</h2>
           <p>Envie um pedido para acompanhar os agentes e abrir os detalhes de cada tarefa.</p>
           <Link to="/" className="canvas-button canvas-primary">

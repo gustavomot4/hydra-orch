@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { Send, FolderOpen, ChevronDown } from 'lucide-react';
+import { HydraSculpture } from '@/component/HydraSculpture';
 import { ChatChoice, ChatDialog } from '@/feature/chat/ChatDialog';
 import '@/feature/chat/conversation.css';
 import { clearComposerDraft, OrchestrationMode } from '@/feature/composer/composerTypes';
@@ -234,9 +235,27 @@ export function NovoChatPage({
   );
   return (
     <div className="chat-new" data-testid="novo-chat-page">
-      <h1 ref={headingRef} tabIndex={-1}>
-        O que vamos fazer?
-      </h1>
+      <div className="chat-new-hero">
+        <HydraSculpture
+          variant={executionMode === 'swarm' ? 'swarm' : 'core'}
+          className="chat-new-sculpture"
+          alt={
+            executionMode === 'swarm'
+              ? 'Totem 3D da Hydra dividindo o pedido em três cabeças para coordenação em enxame'
+              : 'Busto 3D da Hydra em obsidiana com o núcleo de agentes em cobre'
+          }
+        />
+        <div className="chat-new-heading">
+          <h1 ref={headingRef} tabIndex={-1}>
+            O que vamos fazer?
+          </h1>
+          {executionMode === 'swarm' && (
+            <p className="chat-swarm-caption">
+              Coordenação ativa: o pedido se divide em tarefas isoladas com revisão.
+            </p>
+          )}
+        </div>
+      </div>
       <div className="chat-context">
         <FolderOpen size={16} aria-hidden="true" />
         <ChatChoice

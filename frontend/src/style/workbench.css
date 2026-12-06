@@ -679,3 +679,164 @@ html .canvas-pan-hint {
     color: var(--text-muted);
   }
 }
+
+/* 3D Hydra obsidian & copper sculptures */
+.hydra-sculpture {
+  --hydra-rx: 0deg;
+  --hydra-ry: 0deg;
+  display: block;
+  max-width: 100%;
+  user-select: none;
+  perspective: 900px;
+}
+.hydra-sculpture-img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  border-radius: 12px;
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion='true']) .hydra-sculpture-img {
+    transform: rotateX(var(--hydra-rx)) rotateY(var(--hydra-ry));
+    transition: transform 0.18s ease-out;
+    will-change: transform;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hydra-sculpture-img {
+    transform: none !important;
+    transition: none !important;
+  }
+}
+html[data-reduced-motion='true'] .hydra-sculpture-img {
+  transform: none !important;
+  transition: none !important;
+}
+
+.auth-gate-page {
+  min-height: 100vh;
+  background: var(--bg-main);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+.auth-gate-grid {
+  width: 100%;
+  max-width: 28rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+}
+.auth-gate-visual {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  max-width: 24rem;
+  margin: 0 auto;
+}
+.auth-gate-caption {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  max-width: 34ch;
+}
+@media (min-width: 960px) {
+  .auth-gate-grid {
+    max-width: 66rem;
+    grid-template-columns: minmax(0, 1.15fr) minmax(21rem, 26rem);
+    gap: 40px;
+  }
+  .auth-gate-visual {
+    max-width: 35rem;
+    align-items: flex-start;
+    text-align: left;
+    margin: 0;
+  }
+}
+
+.chat-new-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+  min-width: 0;
+}
+.chat-new-hero .chat-new-heading {
+  min-width: 0;
+  flex: 1;
+}
+html .chat-new-hero h1 {
+  margin-bottom: 0;
+}
+.chat-new-sculpture {
+  width: clamp(76px, 10vw, 112px);
+  flex-shrink: 0;
+}
+.chat-swarm-caption {
+  margin-top: 6px;
+  font-size: max(12px, 0.8125rem);
+  line-height: 1.5;
+  color: var(--accent);
+}
+.workflow-swarm-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-main);
+}
+.workflow-swarm-preview .hydra-sculpture {
+  width: 64px;
+  flex-shrink: 0;
+}
+.canvas-hydra-art {
+  width: min(220px, 56vw);
+  margin: 0 auto;
+}
+.quota-failover-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+.quota-hydra-art {
+  width: 112px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 479px) {
+  .chat-new-sculpture {
+    width: 68px;
+  }
+  .chat-new-hero {
+    gap: 12px;
+  }
+}
+@media (max-height: 480px) {
+  .auth-gate-visual,
+  .chat-new-sculpture {
+    display: none;
+  }
+  .canvas-hydra-art {
+    width: 112px;
+  }
+}
+@media (forced-colors: active) {
+  .workflow-swarm-preview,
+  .quota-failover-callout {
+    border: 1px solid CanvasText;
+  }
+}

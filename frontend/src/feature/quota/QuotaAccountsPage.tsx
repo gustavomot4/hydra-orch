@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Gauge, RefreshCw, Server } from 'lucide-react';
+import { HydraSculpture } from '@/component/HydraSculpture';
 import { StatusBadge } from '@/component/StatusBadge';
 import { useControlPlaneClient } from '@/hook/useControlPlaneClient';
 import { ControlPlaneApiError, QuotaStatusPayload } from '@/type/controlPlane';
@@ -200,6 +201,30 @@ export function QuotaAccountsPage({ scopeId: initialScopeId = 'default' }: Quota
         >
           Não foi possível consultar o inventário completo: {loadError.message}
         </div>
+      ) : null}
+
+      {loadError instanceof Error ||
+      providerCards.some((card) => card.remainingPercent !== null && card.remainingPercent <= 0) ||
+      (!isLoading &&
+        inventory !== null &&
+        !inventory.available &&
+        inventory.connection_mode !== 'disabled') ? (
+        <section
+          aria-label="Continuidade por troca de rota"
+          data-testid="quota-failover-banner"
+          className="quota-failover-callout"
+        >
+          <HydraSculpture variant="failover" className="quota-hydra-art" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Rota em falha ou limite atingido
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Quando uma conta ou gateway interrompe a resposta, selecione outra conta disponível
+              abaixo para retomar as próximas execuções preservando o contexto.
+            </p>
+          </div>
+        </section>
       ) : null}
 
       {isLoading ? (

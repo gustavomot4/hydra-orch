@@ -12,6 +12,8 @@ A escolha entre propostas também entra, porque vira calibração do gosto:
 
 <!-- kit-frontend:correcoes -->
 
+- 2026-12-06 | aprovação | “gostei bastante adicione nas telas existentes e depois eu aproovo uma landing page para voce colocar tambem” | aplicar as esculturas 3D da Hydra com cabeça explodindo em obsidiana (#141414) e cobre (#ffab66) nas telas existentes de entrada, espera, coordenação swarm e falha, deixando a landing page para aprovação separada | AuthGate, AgentWorkspacePage, NovoChatPage, ConversationWorkflow e QuotaAccountsPage
+
 - 2026-11-17 | escopo da melhoria | “funcionalidades futuras não” | concluir acompanhamento de Chat/Swarm e refinamento visual sobre a direção existente; manter F01–F08 fora desta entrega | conversa e Área de trabalho
 
 - 2026-11-16 | preparação do projeto | “uma pasta .git não poderia atrapalhar em nada se não tem cria”, “o orquestrador tem que ser o mais automático possível” | preparar automaticamente o Git necessário na cópia isolada; não exigir comandos Git, troca de modo ou mudança de pasta para iniciar a coordenação; preservar a origem e o histórico | coordenador, orientação da conversa e documentação

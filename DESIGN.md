@@ -120,3 +120,14 @@ Cards conservam altura mínima lógica de 202px e crescem quando o título ou o 
 A rodada de conclusão segue as três telas apresentadas, mantendo a identidade atual. Em Conversa, a marca acompanha o identificador observado e o compositor mostra uma miniatura de imagem com remoção no próprio cartão. Na Área de trabalho, o seletor e Novo pedido compartilham o cabeçalho, e a rota selecionada aparece no inspetor. Em Alterações, o projeto, os arquivos e a comparação são o caminho principal. Ações de execução ficam no fluxo avançado. Os controles novos usam o alvo de toque e os tokens existentes.
 
 Registrar provas e limites da rodada no manual Windows e nos artefatos locais ignorados em `ws/b_output/`. Capturas com dados fictícios, sem contas, prompts ou projetos do operador. Verificador automatizado não substitui leitor de tela nem teste com pessoas.
+
+## Esculturas 3D da Hydra (cabeça explodindo)
+
+Direção unificada de mídia gerada aprovada para momentos de entrada, espera, coordenação e falha: escultura 3D hard-surface facetada em obsidiana e basalto fosco (`#1c1c1c`–`#282828`) emergindo diretamente do fundo preto principal (`#141414`), com fragmentos geométricos em suspensão e incandescência interna restrita ao cobre da ação (`#ffab66`) e ao coral de erro (`#ffaaa1`), sem texto nas imagens nem degradês extensos em laranja.
+
+Aplicação nas telas existentes (`frontend/src/asset/hydra/`):
+- **Entrada (`AuthGate`)**: composição dividida no desktop com a escultura `hero_shatter.webp` (cabeça central fragmentando enquanto duas cabeças laterais permanecem prontas) ao lado do cartão de conexão; oculta em janelas baixas (`max-height: 480px`) para preservar o acesso imediato ao controle principal.
+- **Área de trabalho vazia (`AgentWorkspacePage`)**: busto `core_exploded.webp` em vista explodida revelando o núcleo em grafo no estado sem agentes; desaparece assim que o primeiro nó entra em execução.
+- **Falha e failover (`AgentWorkspacePage` em erro e alerta de indisponibilidade em `QuotaAccountsPage`)**: cena `failover_handoff.webp` representando a queda de uma rota (`#ffaaa1`) e a continuidade pela cabeça ativa (`#ffab66`).
+- **Coordenação em enxame (`NovoChatPage` e `ConversationWorkflow`)**: totem `swarm_totem.webp` exibido discretamente quando o modo de coordenação de agentes (`swarm`) está selecionado.
+- **Exclusão operacional**: conversa ativa, revisão de diffs (`Alterações`) e `Terminal` permanecem livres de cenas 3D para não competir com código e leitura. Imagens declaram `width` e `height` com `height: auto`, inclinação sutil restrita a `@media (hover: hover) and (pointer: fine)` e imobilidade integral sob `prefers-reduced-motion: reduce` ou `data-reduced-motion="true"`.
