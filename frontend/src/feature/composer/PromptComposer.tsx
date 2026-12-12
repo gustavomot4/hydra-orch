@@ -455,7 +455,9 @@ export function PromptComposer({
         >
           {textareaAriaLabel}
         </label>
-        <div className="composer-input-wrap">
+        <div
+          className={`composer-input-wrap${ghost && !currentDraft ? ' composer-input-preview' : ''}`}
+        >
           {ghost && (
             <div ref={ghostRef} aria-hidden="true" className="composer-ghost">
               <span>{currentDraft}</span>
@@ -482,7 +484,7 @@ export function PromptComposer({
             onScroll={(e) => {
               if (ghostRef.current) ghostRef.current.scrollTop = e.currentTarget.scrollTop;
             }}
-            placeholder={placeholder}
+            placeholder={ghost ? undefined : placeholder}
             aria-label={textareaAriaLabel}
             role={isPopoverOpen ? 'combobox' : undefined}
             aria-autocomplete={isPopoverOpen ? 'list' : ghost ? 'inline' : undefined}

@@ -262,6 +262,21 @@ html .chat-composer .composer-ghost {
 .composer-ghost span {
   color: transparent;
 }
+.composer-input-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+html .composer-input-preview textarea,
+html .composer-input-preview .composer-ghost {
+  grid-area: 1 / 1;
+}
+html .composer-input-preview textarea {
+  align-self: stretch;
+  max-height: none;
+}
+html .composer-input-preview .composer-ghost {
+  position: static;
+}
 .composer-key-hint {
   padding: 0 0.5rem;
   font-size: 0.75rem;

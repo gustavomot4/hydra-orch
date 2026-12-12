@@ -98,6 +98,8 @@ async def test_direct_edit_binds_codex_to_original_project_directory(scoped_invo
         assert args[args.index('--sandbox') + 1] == 'workspace-write'
         assert 'sandbox_workspace_write.writable_roots=[]' in args
         assert 'sandbox_workspace_write.network_access=false' in args
+        assert 'sandbox_workspace_write.exclude_slash_tmp=true' in args
+        assert 'sandbox_workspace_write.exclude_tmpdir_env_var=true' in args
         assert 'features.multi_agent=false' in args
         assert 'model_reasoning_effort="high"' in args
         assert 'danger-full-access' not in args

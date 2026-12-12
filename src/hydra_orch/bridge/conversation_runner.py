@@ -220,7 +220,7 @@ class ConversationRunner:
                     args += ["-c", "sandbox_workspace_write.writable_roots=[]",
                              "-c", "sandbox_workspace_write.network_access=false",
                              "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-                             "-c", "sandbox_workspace_write.exclude_tmpdir=true",
+                             "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                              "-c", "features.multi_agent=false"]
                 if route.get("effort"):
                     args += ["-c", 'model_reasoning_effort=' + json.dumps(route['effort'])]

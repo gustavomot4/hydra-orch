@@ -118,10 +118,14 @@ describe('compact workbench behavior', () => {
         completion="Revise as mudanças."
         onSubmit={send}
         textareaAriaLabel="Pedido"
+        placeholder="Continue a conversa…"
       />,
     );
     const input = screen.getByRole('textbox', { name: 'Pedido' });
+    expect(input).toHaveAttribute('placeholder', 'Continue a conversa…');
     await user.click(input);
+    expect(screen.getByText('Revise as mudanças.')).toBeVisible();
+    expect(input).not.toHaveAttribute('placeholder');
     await user.keyboard('{Tab}');
     await waitFor(() => expect(input).toHaveValue('Revise as mudanças.'));
     expect(send).not.toHaveBeenCalled();

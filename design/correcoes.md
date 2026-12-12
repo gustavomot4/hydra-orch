@@ -12,6 +12,8 @@ A escolha entre propostas também entra, porque vira calibração do gosto:
 
 <!-- kit-frontend:correcoes -->
 
+- 2026-12-12 | Conversa | “fica sobrepondo as escritas” | ocultar o texto de exemplo enquanto a sugestão estiver sobre o campo e restaurá-lo ao dispensá-la. Quando o campo estiver vazio, reservar altura para que a sugestão inteira fique legível em telas estreitas | compositor compartilhado
+
 - 2026-12-12 | Novo chat e Conversa | “a parte de configuração antes de fazer um chat esta muito dificil” e “mostrar em tempo real o que o agente esta fazendo” | modelo, esforço e acesso junto do compositor, com conexão explícita e configuração lembrada por pasta. Mostrar atividades confirmadas, tarefas compactas e alternativas quando o tempo acaba | Novo chat, Conversa e Área de trabalho
 
 - 2026-12-06 | aprovação | “gostei bastante adicione nas telas existentes e depois eu aproovo uma landing page para voce colocar tambem” | aplicar as esculturas 3D da Hydra com cabeça explodindo em obsidiana (#141414) e cobre (#ffab66) nas telas existentes de entrada, espera, coordenação swarm e falha, deixando a landing page para aprovação separada | AuthGate, AgentWorkspacePage, NovoChatPage, ConversationWorkflow e QuotaAccountsPage

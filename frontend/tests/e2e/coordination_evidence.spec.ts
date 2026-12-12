@@ -91,6 +91,9 @@ test('shows local check evidence consistently in chat and canvas, including keyb
       2,
     ),
   );
+  const input = page.getByLabel('Sua mensagem');
+  const suggestion = page.locator('.composer-ghost');
+  await expect(input).toHaveAttribute('placeholder', 'Continue a conversa…');
   for (const [width, height] of [
     [1440, 900],
     [375, 812],
@@ -100,10 +103,18 @@ test('shows local check evidence consistently in chat and canvas, including keyb
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
-    await expect(page.getByLabel('Sua mensagem')).toBeVisible();
+    await input.focus();
+    await expect(suggestion).toBeVisible();
+    await expect(suggestion).toContainText('Analise o que impediu a conclusão');
+    await expect(input).toHaveValue('');
+    await expect(input).not.toHaveAttribute('placeholder', /./);
+    expect(await suggestion.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
     if (width !== 320)
       await page.screenshot({ path: `${output}/conversa-${width}.png`, fullPage: true });
   }
+  await input.press('Escape');
+  await expect(suggestion).toHaveCount(0);
+  await expect(input).toHaveAttribute('placeholder', 'Continue a conversa…');
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(() => {
     document.documentElement.style.fontSize = '200%';
