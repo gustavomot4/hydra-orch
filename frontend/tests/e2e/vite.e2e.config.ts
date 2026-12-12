@@ -9,6 +9,10 @@ const projectRoot = path.resolve(__dirname, '../..');
 export default defineConfig({
   ...appConfig,
   root: projectRoot,
+  build: {
+    ...appConfig.build,
+    outDir: process.env.HYDRA_E2E_OUT_DIR || '../ws/b_output/compact-production',
+  },
   plugins: [
     ...(appConfig.plugins ?? []),
     ...(process.env.HYDRA_E2E_KIT_AUTH === '1'

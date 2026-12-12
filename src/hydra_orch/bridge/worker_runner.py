@@ -14,7 +14,7 @@ import signal
 import subprocess
 import sys
 import time
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import uuid
 
 from hydra_orch.bridge.agent_executable import (
@@ -24,6 +24,7 @@ from hydra_orch.bridge.agent_executable import (
     resolve_npm_node_script,
     spawn_windows_cmd_subprocess,
 )
+from hydra_orch.bridge.worker_deadline import WorkerDeadline
 from hydra_orch.model import (
     Artifact,
     ContractViolation,
@@ -35,6 +36,47 @@ from hydra_orch.model import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+async def _communicate_with_events(process, stdin_bytes, on_line):
+    async def read_stdout():
+        output = bytearray()
+        pending = bytearray()
+        oversized = False
+        while chunk := await process.stdout.read(16384):
+            output.extend(chunk)
+            segments = chunk.split(b'\n')
+            for index, segment in enumerate(segments):
+                if not oversized:
+                    pending.extend(segment)
+                    oversized = len(pending) > 2**20
+                if index < len(segments) - 1:
+                    if not oversized and pending:
+                        try:
+                            await on_line(bytes(pending))
+                        except Exception:
+                            # A disconnected observer must not stop draining subprocess stdout.
+                            logger.debug("Worker progress observer failed", exc_info=True)
+                    pending.clear()
+                    oversized = False
+                elif oversized:
+                    pending.clear()
+        return bytes(output)
+
+    async def send_prompt():
+        if process.stdin is None:
+            return
+        try:
+            process.stdin.write(stdin_bytes or b'')
+            await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            process.stdin.close()
+
+    stdout, stderr, _ = await asyncio.gather(read_stdout(), process.stderr.read(), send_prompt())
+    await process.wait()
+    return stdout, stderr
 
 
 def _redact_output(data: bytes) -> str:
@@ -621,6 +663,8 @@ class WorkerRunner:
         allowed_env: Optional[Mapping[str, str]] = None,
         artifacts_dir: Optional[Path | str] = None,
         artifacts_rel_prefix: Optional[str] = None,
+        on_line: Optional[Callable[[bytes], Awaitable[None]]] = None,
+        deadline: Optional[WorkerDeadline] = None,
     ) -> Dict[str, Any]:
         """Execute a worker command in the resolved worktree directory.
 
@@ -827,10 +871,16 @@ class WorkerRunner:
             active_entry = _ActiveProcessEntry(attempt_id=resolved_attempt_id, process=process)
             self._active_attempts[resolved_attempt_id] = active_entry
 
-            communication_task = asyncio.create_task(process.communicate(input=plan.stdin_bytes))
+            communication_task = asyncio.create_task(
+                _communicate_with_events(process, plan.stdin_bytes, on_line) if on_line
+                else process.communicate(input=plan.stdin_bytes)
+            )
             # Keep readers alive across a timeout so killing the process can
             # flush the output already produced into the review artifacts.
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(asyncio.shield(communication_task), timeout=timeout)
+            if deadline:
+                stdout_bytes, stderr_bytes = await deadline.wait(communication_task, timeout)
+            else:
+                stdout_bytes, stderr_bytes = await asyncio.wait_for(asyncio.shield(communication_task), timeout=timeout)
             finished_at = datetime.now(timezone.utc)
             duration_seconds = max((finished_at - started_at).total_seconds(), 0.0)
 
@@ -955,7 +1005,7 @@ class WorkerRunner:
             else:
                 proc_status = ProcessStatus.TIMED_OUT
                 err_str = "execution_timed_out"
-                reason_str = f"timed_out_after_{timeout}s"
+                reason_str = f"timed_out_after_{timeout + (deadline.extra_seconds if deadline else 0):g}s"
 
             attempt_model = TaskAttempt(
                 attempt_id=resolved_attempt_id,

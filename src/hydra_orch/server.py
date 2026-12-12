@@ -474,14 +474,16 @@ class ConversationMessagePayload(BaseModel):
     draft_session_id: Optional[str] = None
     attachment_ids: List[str] = Field(default_factory=list, max_length=10)
     expected_route_revision: Optional[int] = Field(default=None, ge=0)
+    execute_plan: bool = False
+    recover_attempt_id: Optional[str] = Field(default=None, max_length=160)
 
 
 class ConversationCreatePayload(ConversationMessagePayload):
     project_id: str
     executor: Literal["codex", "claude"] = "codex"
-    access_mode: Literal["read-only", "workspace-write"] = "read-only"
+    access_mode: Literal["read-only", "workspace-write", "direct-write"] = "read-only"
     route: Optional[ConversationRoute] = None
-    execution_mode: Literal['single', 'swarm'] = 'single'
+    execution_mode: Literal['auto', 'single', 'swarm'] = 'single'
     auto_route: bool = False
 
 
@@ -490,8 +492,14 @@ class ConversationRouteChange(BaseModel):
     route: ConversationRoute
     expected_revision: int = Field(ge=0)
     idempotency_key: str = Field(min_length=16, max_length=100)
-    execution_mode: Optional[Literal['single', 'swarm']] = None
+    execution_mode: Optional[Literal['auto', 'single', 'swarm']] = None
     auto_route: Optional[bool] = None
+    access_mode: Optional[Literal["read-only", "workspace-write", "direct-write"]] = None
+
+
+class ConversationExtension(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    task_id: Optional[str] = Field(default=None, max_length=80)
 
 
 class ConversationConnectionSettings(BaseModel):
@@ -533,7 +541,7 @@ async def conversation_agents():
 async def create_conversation(payload: ConversationCreatePayload):
     service = get_conversation_service()
     await service.start()
-    data = payload.model_dump(exclude={"expected_last_seq", "expected_route_revision"})
+    data = payload.model_dump(exclude={"expected_last_seq", "expected_route_revision", "execute_plan", "recover_attempt_id"})
     return await service.create(**data)
 
 
@@ -609,9 +617,30 @@ async def apply_conversation_changes_endpoint(
     return await get_conversation_service().apply_changes(conversation_id, force=req.force)
 
 
+@app.post("/v1/control-plane/conversations/{conversation_id}/discard")
+async def discard_conversation_changes(conversation_id: str):
+    return await get_conversation_service().discard_changes(conversation_id)
+
+
 @app.post("/v1/control-plane/conversations/{conversation_id}/turns/{turn_id}/cancel")
 async def cancel_conversation_turn(conversation_id: str, turn_id: str):
     return await get_conversation_service().cancel(conversation_id, turn_id)
+
+
+@app.post("/v1/control-plane/conversations/{conversation_id}/turns/{turn_id}/extend")
+async def extend_conversation_turn(conversation_id: str, turn_id: str, payload: ConversationExtension):
+    return await get_conversation_service().extend(conversation_id, turn_id, payload.task_id)
+
+
+@app.get("/v1/control-plane/conversations/{conversation_id}/turns/{turn_id}/recovery")
+async def review_conversation_recovery(
+    conversation_id: str, turn_id: str,
+    attempt_id: Optional[str] = Query(default=None, max_length=160),
+    path: Optional[str] = Query(default=None, max_length=2048),
+):
+    if path and not attempt_id:
+        raise ContractViolation('recovery_unavailable', 'Selecione uma tentativa para consultar o arquivo.')
+    return await get_conversation_service().review_recovery(conversation_id, turn_id, attempt_id, path)
 
 
 @app.get("/v1/control-plane/conversations/{conversation_id}/events")
@@ -3643,6 +3672,7 @@ async def contract_violation_handler(request: Request, exc: ContractViolation) -
     conflict_codes = {
         'route_unverified', 'route_unsupported', 'route_changed', 'gateway_unavailable', 'gateway_credential_missing',
         'route_certification_failed',
+        'plan_unavailable', 'recovery_unavailable', 'recovery_conflict', 'extension_unavailable',
         'coordinator_plan_invalid', 'coordinator_git_required', 'coordinator_worker_failed',
         'coordinator_review_rejected', 'coordinator_integration_failed', 'coordinator_workspace_changed',
         'coordinator_timeout', 'review_policy_invalid',

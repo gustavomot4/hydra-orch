@@ -76,6 +76,54 @@ async def wait_state(service, cid, state, ordinal=1):
 
 
 @pytest.mark.asyncio
+async def test_plan_copy_and_direct_write_preserve_per_turn_settings(service, tmp_path):
+    folder = tmp_path / 'plain'
+    folder.mkdir()
+    (folder / 'README.md').write_text('original', encoding='utf-8')
+    project = await service.runs.create_project(folder, 'Pasta de teste', allow_plain_folder=True)
+    result = await service.create(project_id=project['id'], executor='codex', content='Planeje a edição',
+                                  idempotency_key='plan-and-direct-write-0001', execution_mode='auto')
+    cid = result['conversation_id']
+
+    async def agent(turn, conv, prompt, cwd, emit):
+        if conv['access_mode'] == 'read-only':
+            assert cwd != folder
+        elif conv['access_mode'] == 'workspace-write':
+            assert cwd != folder
+            (cwd / 'README.md').write_text('edição em cópia', encoding='utf-8')
+        else:
+            assert conv['access_mode'] == 'direct-write'
+            assert cwd == folder
+            (cwd / 'direto.txt').write_text('edição na pasta', encoding='utf-8')
+        await emit('text.delta', {'text': 'Plano e decisão registrados.'})
+
+    service.runner.run = agent
+    await service._execute(await service.claim())
+    snap = await service.snapshot(cid)
+    await service.send(cid, content='Execute o plano', idempotency_key='execute-plan-message-0001',
+                       expected_last_seq=snap['last_seq'], execute_plan=True)
+    await service._execute(await service.claim())
+    snap = await service.snapshot(cid)
+    assert snap['turns'][-1]['state'] == 'completed', snap['turns'][-1]['error']
+    assert snap['route_revision'] == 1
+    assert (folder / 'README.md').read_text(encoding='utf-8') == 'original'
+    assert (await service.discard_changes(cid))['discarded_files'] == ['README.md']
+    updated = await service.change_route(cid, route=snap['route'], expected_revision=1, execution_mode='auto',
+                                         access_mode='direct-write', idempotency_key='switch-to-direct-write-0001')
+    snap = await service.snapshot(cid)
+    await service.send(cid, content='Crie o arquivo', idempotency_key='direct-write-msg-0001',
+                       expected_last_seq=snap['last_seq'], expected_route_revision=updated['route_revision'])
+    await service._execute(await service.claim())
+    snap = await service.snapshot(cid)
+    assert snap['turns'][-1]['state'] == 'completed', snap['turns'][-1]['error']
+    assert [t['access_mode'] for t in snap['turns']] == ['read-only', 'workspace-write', 'direct-write']
+    assert snap['execution_mode'] == 'auto'
+    assert (folder / 'direto.txt').read_text(encoding='utf-8') == 'edição na pasta'
+    assert not (folder / '.orchestrator').exists()
+    assert (folder / 'README.md').read_text(encoding='utf-8') == 'original'
+
+
+@pytest.mark.asyncio
 async def test_chat_executes_two_turns_streams_reopens_and_preserves_workspace(service):
     cid, _ = await create(service)
     service.runner.release.clear()

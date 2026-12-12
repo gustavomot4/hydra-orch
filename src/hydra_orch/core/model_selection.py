@@ -16,6 +16,12 @@ FAMILIES = (
     (r"(?:mistral|codestral|devstral)-", "mistral", "mistral"),
 )
 
+EFFORT_LEVELS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'ultracode')
+
+
+def known_effort(value) -> str | None:
+    return value if isinstance(value, str) and value in EFFORT_LEVELS else None
+
 
 def model_family(model: str) -> tuple[str, str]:
     leaf = model.casefold().rsplit('/', 1)[-1]
@@ -39,8 +45,11 @@ def cli_reported_model(executor: str, event: dict):
         return None
     kind = event.get('type')
     if executor == 'codex' and kind in {'thread.started', 'turn.started', 'turn.completed'}:
-        return event.get('model')
+        turn = event.get('turn')
+        return event.get('model') or (turn.get('model') if isinstance(turn, dict) else None)
     if executor == 'claude':
+        if kind == 'system' and event.get('subtype') == 'init':
+            return event.get('model')
         if kind == 'assistant' and isinstance(event.get('message'), dict):
             return event['message'].get('model')
         if kind == 'stream_event' and isinstance(event.get('event'), dict):

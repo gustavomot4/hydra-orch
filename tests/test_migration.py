@@ -14,7 +14,7 @@ from hydra_orch.core.checkpointer import ExecutionStore, MigrationError
 from test_checkpointer import _make_run_spec
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migration"
-CURRENT_VERSIONS = ["0001", "0002", "0003", "0004", "0005", "0006"]
+CURRENT_VERSIONS = ["0001", "0002", "0003", "0004", "0005", "0006", "0007"]
 CONVERSATION_TABLES = {
     "conversations", "conversation_turns", "conversation_events", "conversation_commands",
     "conversation_route_commands", "conversation_route_certificates",

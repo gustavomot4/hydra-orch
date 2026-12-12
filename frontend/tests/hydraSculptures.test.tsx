@@ -75,8 +75,8 @@ describe('3D Hydra sculptures across existing screens', () => {
     renderWithProviders(<NovoChatPage />);
     expect(screen.getByTestId('hydra-sculpture-core')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Opções da conversa' }));
-    await user.click(screen.getByRole('radio', { name: 'Coordenar tarefas com agentes' }));
+    await user.click(screen.getByRole('button', { name: 'Avançado' }));
+    await user.click(screen.getByRole('radio', { name: 'Equipe de agentes' }));
     await user.click(screen.getByRole('button', { name: 'Concluir configuração' }));
 
     expect(screen.getByTestId('hydra-sculpture-swarm')).toBeInTheDocument();

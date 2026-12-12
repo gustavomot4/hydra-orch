@@ -8,17 +8,18 @@ from pathlib import Path
 from hydra_orch.model import ContractViolation
 
 
-def prepare_context(conversation, turns, current, cwd: Path, *, budget_chars=56000):
+def prepare_context(conversation, turns, current, cwd: Path, *, budget_chars=56000, artifacts_dir: Path | None = None):
     """Keep complete history in readable files; bound the initial model input.
 
     Files are generated from canonical persisted turns, never from model summaries.
     A new native segment receives the same evidence even after A -> B -> A.
     """
-    root = cwd / '.orchestrator' / 'chat_context'
-    if root.is_symlink() or (cwd / '.orchestrator').is_symlink():
+    storage = artifacts_dir or cwd / '.orchestrator'
+    root = storage / 'chat_context'
+    if root.is_symlink() or storage.is_symlink():
         raise ContractViolation('context_path_escape', 'O diretório de contexto não é seguro.')
     root.mkdir(parents=True, exist_ok=True)
-    if not root.resolve().is_relative_to(cwd.resolve()):
+    if not root.resolve().is_relative_to((artifacts_dir or cwd).resolve()):
         raise ContractViolation('context_path_escape', 'O contexto está fora da pasta da conversa.')
     history = [t for t in turns if t['ordinal'] < current['ordinal']]
     entries, recent, total = [], [], 0

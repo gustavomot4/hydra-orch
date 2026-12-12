@@ -35,6 +35,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   client.request.mockReset();
+  localStorage.clear();
 });
 
 describe('conversation route choices', () => {
@@ -226,7 +227,7 @@ describe('conversation route choices', () => {
         if (options?.method === 'PATCH') {
           changes.push(options.body);
           state.route = options.body!.route;
-          state.route_revision = 1;
+          state.route_revision += 1;
           return { route_revision: 1 };
         }
         if (path.includes('/combos'))
@@ -244,28 +245,29 @@ describe('conversation route choices', () => {
     );
     mount(<ConversationPage conversationId={state.id} />);
     await screen.findByText('Decisão registrada.');
-    await user.click(screen.getByRole('button', { name: /Trocar modelo ou combo/ }));
+    await user.click(screen.getByRole('button', { name: /^Modelo / }));
     await user.click(await screen.findByRole('button', { name: /^Modelo:/ }));
     await user.click(screen.getByRole('button', { name: 'Modelo B' }));
-    await user.click(screen.getByRole('radio', { name: 'Coordenar tarefas com agentes' }));
-    expect(screen.getByRole('checkbox', { name: 'Escolher modelo automaticamente' })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Usar nos próximos envios' }));
-    await waitFor(() => expect(changes).toHaveLength(1));
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Cancelar troca' })).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Modelo e conexão' })).not.toBeInTheDocument());
+    expect(changes[0]).toMatchObject({ expected_revision: 0, route: { target_ref: 'model-b' } });
+    await user.click(screen.getByRole('button', { name: 'Avançado' }));
+    await user.click(screen.getByRole('radio', { name: 'Equipe de agentes' }));
+    expect(screen.getByRole('checkbox', { name: 'Escolher modelo automaticamente' })).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Usar nos próximos envios' }));
+    await waitFor(() => expect(changes).toHaveLength(2));
     expect(screen.getByText('Decisão: usar verde')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'model-a' })).toBeInTheDocument();
-    expect(changes[0]).toMatchObject({
-      expected_revision: 0,
+    expect(changes[1]).toMatchObject({
+      expected_revision: 1,
       route: { target_ref: 'model-b' },
       execution_mode: 'swarm',
-      auto_route: true,
+      auto_route: false,
     });
     expect(client.request.mock.calls.some(([p]) => p.endsWith('/conversations'))).toBe(false);
   });
 
-  it('preserves verified OmniRoute readiness after closing NovoChatPage config dialog and allows 1-click return to direct agent account', async () => {
+  it('keeps a verified OmniRoute choice across reopening and submits the remembered route', async () => {
     const user = userEvent.setup();
     useLayoutStore.getState().resetLayout();
     useLayoutStore.getState().selectHierarchy({ projectId: 'p1' });
@@ -311,12 +313,12 @@ describe('conversation route choices', () => {
     });
 
     mount(<NovoChatPage />, true);
-    await user.click(screen.getByRole('button', { name: 'Opções da conversa' }));
+    await screen.findByRole('button', { name: /Pasta: hydra-orch/ });
+    await user.click(screen.getByRole('button', { name: /^Modelo / }));
     await user.click(screen.getByRole('radio', { name: 'OmniRoute' }));
 
-    // Without a selected target, Concluir configuração is blocked and Usar Conta do agente is offered
     expect(screen.getByRole('button', { name: 'Concluir configuração' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Usar Conta do agente' })).toBeEnabled();
+    expect(screen.getByRole('radio', { name: 'Minha conta do Codex' })).not.toBeChecked();
 
     // Selecting an already-verified combo immediately unlocks Concluir configuração and persists after dialog unmount
     await user.click(screen.getByRole('button', { name: /Modelo ou combo/ }));
@@ -324,6 +326,9 @@ describe('conversation route choices', () => {
     const finishBtn = screen.getByRole('button', { name: 'Concluir configuração' });
     await waitFor(() => expect(finishBtn).toBeEnabled());
     await user.click(finishBtn);
+    cleanup();
+    mount(<NovoChatPage />, true);
+    expect(await screen.findByRole('button', { name: /Modelo OmniRoute · Combo Certificado/ })).toBeVisible();
 
     await user.type(screen.getByLabelText('Sua mensagem'), 'Testar envio com combo verificado');
     await user.click(screen.getByRole('button', { name: 'Enviar' }));

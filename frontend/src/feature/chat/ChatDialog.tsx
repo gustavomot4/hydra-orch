@@ -66,7 +66,7 @@ export function ChatChoice({
 }: {
   label: string;
   value: string;
-  options: { id: string; name: string; detail?: string; disabled?: boolean }[];
+  options: { id: string; name: string; detail?: string; disabled?: boolean; display?: ReactNode }[];
   onChange: (id: string) => void;
   disabled?: boolean;
   onAdd?: () => void;
@@ -97,7 +97,7 @@ export function ChatChoice({
           aria-label={`${label}: ${options.find((o) => o.id === value)?.name || 'Escolher'}`}
         >
           <span className="chat-choice-label">{label}</span>
-          <span>{options.find((o) => o.id === value)?.name || 'Escolher'}</span>
+          <span>{options.find((o) => o.id === value)?.display ?? options.find((o) => o.id === value)?.name ?? 'Escolher'}</span>
           <ChevronDown size={14} aria-hidden="true" />
         </button>
       }
@@ -127,7 +127,7 @@ export function ChatChoice({
             }}
           >
             <span>
-              <strong>{option.name}</strong>
+              <strong>{option.display ?? option.name}</strong>
               {option.detail && <small>{option.detail}</small>}
             </span>
             {value === option.id && <Check size={17} aria-hidden="true" />}

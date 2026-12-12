@@ -172,7 +172,7 @@ test('follows a long conversation inside the transcript and preserves the readin
   await expect(page.getByLabel('Sua mensagem')).toBeInViewport();
 });
 
-test('runs the frontend kit on the two updated views', async ({ page, baseURL }) => {
+test('runs the frontend kit on the chat and workspace views', async ({ page, baseURL }) => {
   test.skip(process.env.HYDRA_RUN_KIT !== '1', 'Requires isolated fixture authentication.');
   test.setTimeout(300_000);
   fs.mkdirSync(output, { recursive: true });
@@ -181,6 +181,7 @@ test('runs the frontend kit on the two updated views', async ({ page, baseURL })
     process.execPath,
     [
       path.resolve('../.agents/skills/kit-frontend/scripts/verificar.mjs'),
+      `${baseURL}/`,
       `${baseURL}/chat/${id}`,
       `${baseURL}/agentes?chat=${id}`,
       '--saida',
@@ -190,7 +191,7 @@ test('runs the frontend kit on the two updated views', async ({ page, baseURL })
       '--axe',
       path.resolve('node_modules/axe-core/axe.min.js'),
       '--esperar',
-      '.coordination-panel, .agent-node, .agent-list-item',
+      '[data-testid=novo-chat-page], .coordination-panel, .agent-node, .agent-list-item',
     ],
     { cwd: path.resolve('..'), timeout: 280_000 },
   );

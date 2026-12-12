@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 import uuid
 
 from hydra_orch.bridge.worker_runner import (
@@ -22,6 +22,7 @@ from hydra_orch.bridge.worker_runner import (
     cancel_process_tree,
     filter_worker_env,
 )
+from hydra_orch.bridge.worker_deadline import WorkerDeadline
 from hydra_orch.core.checkpointer import (
     ExecutionStore,
     OptimisticLockError,
@@ -672,6 +673,8 @@ class RunService:
         execution_base_sha: Optional[str] = None,
         resume_from_attempt_id: Optional[str] = None,
         correlation_id: Optional[str] = None,
+        on_worker_line: Optional[Callable[[bytes], Awaitable[None]]] = None,
+        worker_deadline: Optional[WorkerDeadline] = None,
     ) -> TaskExecutionOutcome:
         """Execute a single task attempt inside an isolated Git worktree with optional SecretBundle."""
         merged_env: Optional[Dict[str, str]] = None
@@ -699,6 +702,8 @@ class RunService:
                 execution_base_sha=execution_base_sha,
                 resume_from_attempt_id=resume_from_attempt_id,
                 correlation_id=correlation_id,
+                on_worker_line=on_worker_line,
+                worker_deadline=worker_deadline,
             )
 
     async def _execute_task_attempt_inner(
@@ -719,6 +724,8 @@ class RunService:
         execution_base_sha: Optional[str] = None,
         resume_from_attempt_id: Optional[str] = None,
         correlation_id: Optional[str] = None,
+        on_worker_line: Optional[Callable[[bytes], Awaitable[None]]] = None,
+        worker_deadline: Optional[WorkerDeadline] = None,
     ) -> TaskExecutionOutcome:
         """
         Execute a single task attempt inside an isolated Git worktree, validate scope, commit patch,
@@ -860,6 +867,8 @@ class RunService:
                 allowed_env=allowed_env,
                 secret_bundle=secret_bundle,
                 correlation_id=correlation_id,
+                on_worker_line=on_worker_line,
+                worker_deadline=worker_deadline,
             )
         except asyncio.CancelledError:
             cleanup_task = asyncio.create_task(_reconcile_cancelled_attempt())
@@ -890,6 +899,8 @@ class RunService:
         allowed_env: Optional[Mapping[str, str]],
         secret_bundle: Optional[SecretBundle],
         correlation_id: Optional[str],
+        on_worker_line: Optional[Callable[[bytes], Awaitable[None]]] = None,
+        worker_deadline: Optional[WorkerDeadline] = None,
     ) -> TaskExecutionOutcome:
         human_context = await HITLService(self.store).context_for_task(run_id, task_id)
         if human_context:
@@ -971,6 +982,7 @@ class RunService:
             allowed_env=allowed_env,
             artifacts_dir=logs_dir,
             artifacts_rel_prefix=logs_rel_prefix,
+            **({'on_line': on_worker_line, 'deadline': worker_deadline} if on_worker_line or worker_deadline else {}),
         )
 
         raw_attempt: TaskAttempt = worker_raw["attempt"]

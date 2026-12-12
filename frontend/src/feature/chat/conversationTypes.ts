@@ -19,17 +19,57 @@ export interface ConversationAgent {
   authenticated?: boolean;
 }
 
+export type AccessMode = 'read-only' | 'workspace-write' | 'direct-write';
+export type ExecutionMode = 'auto' | 'single' | 'swarm';
+
+export const accessLabels: Record<AccessMode, string> = {
+  'read-only': 'Só planejar',
+  'workspace-write': 'Revisar antes',
+  'direct-write': 'Editar direto',
+};
+
+export const effortLabels: Record<string, string> = {
+  minimal: 'Mínimo',
+  low: 'Baixo',
+  medium: 'Médio',
+  high: 'Alto',
+  xhigh: 'Muito alto',
+  max: 'Máximo',
+  ultra: 'Ultra',
+  persistent: 'Persistente',
+  ultracode: 'Ultracode',
+};
+
+export function effortLabel(effort?: string | null) {
+  return effort ? (effortLabels[effort] ?? effort) : 'Padrão';
+}
+
+export interface ConversationOptions {
+  route: ConversationRoute;
+  execution_mode: ExecutionMode;
+  access_mode: AccessMode;
+  auto_route: boolean;
+}
+
+export interface CatalogModel {
+  id: string;
+  name: string;
+  effort_levels?: string[];
+}
+
 export interface ConversationRoute {
   executor: 'codex' | 'claude';
   connection_mode: 'direct' | 'omniroute';
   target_kind: 'model' | 'combo';
   target_ref: string;
+  effort?: string | null;
 }
 
 export interface ReportedModel {
   model: string;
   company: string | null;
   source: string;
+  effort?: string;
 }
 
 export function defaultRoute(executor: 'codex' | 'claude' = 'codex'): ConversationRoute {
@@ -37,8 +77,8 @@ export function defaultRoute(executor: 'codex' | 'claude' = 'codex'): Conversati
 }
 
 export function routeSelection(value: ConversationRoute): ConversationRoute {
-  const { executor, connection_mode, target_kind, target_ref } = value;
-  return { executor, connection_mode, target_kind, target_ref };
+  const { executor, connection_mode, target_kind, target_ref, effort } = value;
+  return { executor, connection_mode, target_kind, target_ref, ...(effort ? { effort } : {}) };
 }
 
 export interface CoordinationCheck {
@@ -67,7 +107,13 @@ export interface CoordinationProgress {
   checks?: CoordinationCheck[];
   route?: ConversationRoute;
   identity?: ReportedModel | null;
-  attempts?: { id: string; ordinal: number; identity: ReportedModel | null; route: ConversationRoute; state: string }[];
+  attempts?: {
+    id: string;
+    ordinal: number;
+    identity: ReportedModel | null;
+    route: ConversationRoute;
+    state: string;
+  }[];
 }
 
 export interface ConversationTurn {
@@ -79,9 +125,15 @@ export interface ConversationTurn {
   error: string | null;
   diff: string;
   attachments: { filename: string; attachment_id: string }[];
+  access_mode?: AccessMode;
+  created_at?: string;
   route?: ConversationRoute;
   effective_route?: ConversationRoute | null;
-  context_checkpoint?: { route_reason?: string };
+  context_checkpoint?: {
+    route_reason?: string;
+    failure_code?: string | null;
+    execution?: { identities?: ReportedModel[] };
+  };
   identity?: ReportedModel | null;
   route_revision?: number;
   execution_mode?: 'single' | 'swarm';
@@ -90,6 +142,38 @@ export interface ConversationTurn {
     run_id?: string | null;
     phase?: string;
     tasks?: Record<string, CoordinationProgress>;
+    native_tasks?: { title: string; state: 'completed' | 'active' | 'pending' }[];
+    deadlines?: Record<string, ConversationDeadline>;
+  };
+}
+
+export interface ConversationDeadline {
+  started_at: number;
+  deadline_at: number;
+  can_extend: boolean;
+  near_limit: boolean;
+  extension_source?: 'operator' | 'progress' | null;
+}
+
+export interface ConversationActivityEvent {
+  seq: number;
+  turn_id: string;
+  type: string;
+  payload: {
+    tool?: string;
+    detail?: string;
+    text?: string;
+    action?: 'read' | 'edit' | 'search';
+    paths?: string[];
+    task_title?: string;
+    task_id?: string;
+    stage?: string;
+    call_id?: string;
+    attempt?: number;
+    exit_code?: number;
+    failed?: boolean;
+    message?: string;
+    files?: string[];
   };
 }
 
@@ -98,21 +182,17 @@ export interface ConversationSnapshot {
   title: string;
   project_id: string;
   project_name?: string;
+  project_root?: string;
   executor: string;
-  access_mode: string;
+  access_mode: AccessMode;
   last_seq: number;
   legacy_run_id?: string | null;
   turns: ConversationTurn[];
   route?: ConversationRoute;
   route_revision?: number;
-  execution_mode?: 'single' | 'swarm';
+  execution_mode?: ExecutionMode;
   auto_route?: boolean;
-  tools: {
-    seq: number;
-    turn_id: string;
-    type: string;
-    payload: { tool?: string; detail?: string };
-  }[];
+  tools: ConversationActivityEvent[];
   agents?: {
     id: string;
     parent_id: string;

@@ -84,3 +84,22 @@ async def test_agent_temp_root_rejects_a_file(scoped_invocation, tmp_path):
     with pytest.raises(ContractViolation, match='temporário'):
         await ConversationRunner().invocation({**scoped_invocation, '_agent_state_dir': str(state)}, tmp_path)
     assert (state/'tmp').read_text(encoding='utf-8') == 'preserve this file'
+
+
+@pytest.mark.asyncio
+async def test_direct_edit_binds_codex_to_original_project_directory(scoped_invocation, tmp_path):
+    active = {
+        **scoped_invocation, 'access_mode': 'direct-write',
+        'route': {'connection_mode': 'direct', 'target_ref': 'gpt-example', 'effort': 'high'},
+    }
+    args, _env, transport, _observed = await ConversationRunner().invocation(active, tmp_path)
+    try:
+        assert args[args.index('--cd') + 1] == str(tmp_path)
+        assert args[args.index('--sandbox') + 1] == 'workspace-write'
+        assert 'sandbox_workspace_write.writable_roots=[]' in args
+        assert 'sandbox_workspace_write.network_access=false' in args
+        assert 'features.multi_agent=false' in args
+        assert 'model_reasoning_effort="high"' in args
+        assert 'danger-full-access' not in args
+    finally:
+        transport.close()

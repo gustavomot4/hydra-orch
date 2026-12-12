@@ -80,7 +80,7 @@ export default defineConfig({
   webServer: {
     command:
       process.env.HYDRA_E2E_PRODUCTION === '1'
-        ? `npx vite preview --config tests/e2e/vite.e2e.config.ts --outDir ../ws/b_output/compact-production --port ${uiPort} --strictPort`
+        ? `npx vite preview --config tests/e2e/vite.e2e.config.ts --port ${uiPort} --strictPort`
         : `npx vite --config tests/e2e/vite.e2e.config.ts --port ${uiPort} --strictPort`,
     url: `http://127.0.0.1:${uiPort}/`,
     reuseExistingServer: false,

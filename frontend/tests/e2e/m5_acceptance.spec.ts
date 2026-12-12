@@ -354,7 +354,8 @@ test.describe('M5 Acceptance E2E (Cenário Integrado 10 passos + WCAG AA + Respo
     expect(created.request().postDataJSON()).toMatchObject({
       content: taskObjective,
       executor: 'codex',
-      access_mode: 'read-only',
+      access_mode: 'workspace-write',
+      execution_mode: 'auto',
       attachment_ids: [expect.any(String)],
     });
     const { conversation_id: createdId } = JSON.parse(body);
@@ -429,7 +430,7 @@ test.describe('M5 Acceptance E2E (Cenário Integrado 10 passos + WCAG AA + Respo
     page,
   }) => {
     await loginControlPlane(page);
-    await page.getByRole('button', { name: /Configurar agente, conexão e modelo/ }).click();
+    await page.getByRole('button', { name: /^Modelo / }).click();
     await page.getByRole('button', { name: /^Modelo:/ }).click();
     await page.getByRole('button', { name: 'Modelo A', exact: true }).click();
     await page.getByRole('button', { name: 'Concluir configuração' }).click();
@@ -442,13 +443,13 @@ test.describe('M5 Acceptance E2E (Cenário Integrado 10 passos + WCAG AA + Respo
     ).toBeVisible();
     const url = page.url();
     for (const [index, model] of ['model-b', 'model-a'].entries()) {
-      await page.getByRole('button', { name: /Trocar modelo ou combo/ }).click();
+      await page.getByRole('button', { name: /^Modelo / }).click();
       await page.getByRole('button', { name: /^Modelo:/ }).click();
       await page
         .getByRole('button', { name: model === 'model-a' ? 'Modelo A' : 'Modelo B', exact: true })
         .click();
       await page.getByRole('button', { name: 'Usar nos próximos envios' }).click();
-      await expect(page.getByRole('button', { name: 'Cancelar troca' })).toBeHidden();
+      await expect(page.getByRole('dialog')).toBeHidden();
       await page
         .getByLabel('Sua mensagem')
         .fill(`Continue a partir do histórico, etapa ${index + 2}`);
@@ -486,6 +487,40 @@ test.describe('M5 Acceptance E2E (Cenário Integrado 10 passos + WCAG AA + Respo
     ).toBeVisible();
   });
 
+  test('shows the chosen effort and approves an isolated change in the chat', async ({ page }) => {
+    await loginControlPlane(page);
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      const controls = page.getByRole('group', { name: 'Configuração do pedido' });
+      await expect(controls.getByRole('button', { name: 'Esforço padrão' })).toBeVisible();
+      await expect(controls.getByRole('button', { name: 'Revisar antes' })).toBeVisible();
+      expect(await controls.locator('button > span:not(.sr-only)').evaluateAll((labels) =>
+        labels.every((label) => label.scrollWidth <= label.clientWidth + 1),
+      )).toBe(true);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: /^Modelo / }).click();
+    await page.getByRole('button', { name: /^Modelo:/ }).click();
+    await page.getByRole('button', { name: /GPT de teste.*OpenAI/ }).click();
+    await page.getByRole('button', { name: 'Concluir configuração' }).click();
+    await page.getByRole('button', { name: 'Esforço padrão' }).click();
+    await page.getByRole('radio', { name: 'Alto', exact: true }).check();
+    await page.getByRole('button', { name: 'Concluir configuração' }).click();
+    await expect(page.getByRole('button', { name: 'Revisar antes' })).toBeVisible();
+    await page.getByLabel('Sua mensagem').fill('E2E aprovação pelo chat');
+    await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+    await expect(page).toHaveURL(/\/chat\//);
+    const turn = page.getByTestId('conversation-turn-1');
+    await expect(turn.getByRole('heading', { name: /gpt-e2e-test.*OpenAI/ })).toBeVisible();
+    await expect(turn.getByText('Esforço alto', { exact: true })).toBeVisible();
+    await turn.getByTestId('conversation-activity').locator('summary').click();
+    await expect(turn.getByText('Leu README.md', { exact: true })).toBeVisible();
+    await expect(turn.getByText('Resposta concluída')).toBeVisible();
+    await expect(turn.getByText('1 arquivo pendente')).toBeVisible();
+    await turn.getByRole('button', { name: 'Aceitar tudo' }).click();
+    await expect(turn.getByText('Alterações aplicadas ao projeto original (1 arquivo).')).toBeVisible();
+  });
+
   test('audits and saves coordination options for the next sends', async ({ page }) => {
     await loginControlPlane(page);
     await page.getByLabel('Sua mensagem').fill('Preparar opções de trabalho');
@@ -495,8 +530,9 @@ test.describe('M5 Acceptance E2E (Cenário Integrado 10 passos + WCAG AA + Respo
       page.getByTestId('conversation-turn-1').getByText('Resposta concluída', { exact: true }),
     ).toBeVisible();
     const url = page.url();
-    await page.getByRole('button', { name: /Trocar modelo ou combo/ }).click();
-    await page.getByRole('radio', { name: 'Coordenar tarefas com agentes' }).check();
+    await page.getByRole('button', { name: 'Avançado' }).click();
+    await page.getByRole('radio', { name: 'Equipe de agentes' }).check();
+    await expect(page.getByRole('checkbox', { name: 'Escolher modelo automaticamente' })).not.toBeChecked();
     await page.getByRole('checkbox', { name: 'Escolher modelo automaticamente' }).check();
     await runAxeWcagAA(page, 'opções de execução');
     await checkConversationLayout(page, 'route_workflow');
@@ -510,7 +546,7 @@ test.describe('M5 Acceptance E2E (Cenário Integrado 10 passos + WCAG AA + Respo
       fullPage: true,
     });
     await page.getByRole('button', { name: 'Usar nos próximos envios' }).click();
-    await expect(page.getByRole('button', { name: 'Cancelar troca' })).toBeHidden();
+    await expect(page.getByRole('dialog')).toBeHidden();
     const response = await page.request.get(
       url.replace(/\/chat\//, '/v1/control-plane/conversations/'),
       { headers: { Authorization: `Bearer ${E2E_TOKEN}` } },
@@ -625,7 +661,12 @@ test.describe('M5 Acceptance E2E (Cenário Integrado 10 passos + WCAG AA + Respo
     // Step 4: Inspect Markdown (no XSS), PNG image, PDF & Diff safe previews in Workbench
     await rail.getByRole('button', { name: 'Alterações' }).click();
     await expect(page.getByTestId('workspace-workbench-page')).toBeVisible();
-    await page.locator('#workbench-run-select').selectOption('run-e2e-swarm');
+    const advancedReview = page.getByText('Opções avançadas', { exact: true });
+    if (await advancedReview.isVisible()) {
+      await advancedReview.click();
+      await page.getByRole('link', { name: 'Ver conflitos, artefatos e pacotes de PR' }).click();
+    }
+    await page.getByLabel('Execução', { exact: true }).selectOption('run-e2e-swarm');
     await page.getByRole('tab', { name: /Artefatos e diffs seguros/i }).click();
 
     await page.getByRole('button', { name: /artifacts\/report\.md/i }).click();
@@ -922,10 +963,10 @@ test('keeps composer settings in reach, renders Markdown and adds CLI agents fro
   ).toBeVisible();
   const transcript = page.getByTestId('chat-transcript');
   await transcript.evaluate((e) => (e.scrollTop = e.scrollHeight));
-  await expect(page.getByRole('button', { name: /Trocar modelo ou combo/ })).toBeInViewport();
+  await expect(page.getByRole('button', { name: /^Modelo / })).toBeInViewport();
   await expect(page.getByLabel('Sua mensagem')).toBeInViewport();
-  await page.getByRole('button', { name: /Trocar modelo ou combo/ }).click();
-  await expect(page.getByRole('dialog', { name: 'Configuração da conversa' })).toBeVisible();
+  await page.getByRole('button', { name: /^Modelo / }).click();
+  await expect(page.getByRole('dialog', { name: 'Modelo e conexão' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toBeHidden();
   await transcript.evaluate((e) => (e.scrollTop = 0));
@@ -935,7 +976,7 @@ test('keeps composer settings in reach, renders Markdown and adds CLI agents fro
     fullPage: true,
   });
   await page.setViewportSize({ width: 375, height: 812 });
-  await expect(page.getByRole('button', { name: /Trocar modelo ou combo/ })).toBeInViewport();
+  await expect(page.getByRole('button', { name: /^Modelo / })).toBeInViewport();
   await expect(page.getByLabel('Sua mensagem')).toBeInViewport();
   await page.screenshot({ path: '../ws/b_output/chat_ux/conversation_mobile.png', fullPage: true });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -983,7 +1024,7 @@ test('keeps composer settings in reach, renders Markdown and adds CLI agents fro
       },
     }),
   );
-  await page.getByRole('button', { name: /Configurar agente, conexão e modelo/ }).click();
+  await page.getByRole('button', { name: /^Modelo / }).click();
   await page.getByRole('radio', { name: 'OmniRoute', exact: true }).check();
   await page.getByRole('button', { name: /Modelo ou combo/ }).click();
   const catalog = page.getByRole('dialog', { name: 'Escolher modelo ou combo' });

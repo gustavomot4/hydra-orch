@@ -1,12 +1,18 @@
 import { CoordinationPanel } from './CoordinationPanel';
-import { ModelIdentity } from './ModelIdentity';
+import { EffortMetadata, ModelIdentity } from './ModelIdentity';
+import {
+  ConversationControls,
+  ConversationSettings,
+  SettingsSection,
+} from './ConversationSettings';
+import { ConversationActivity } from './ConversationActivity';
+import { ConversationRecovery } from './ConversationRecovery';
 import { ApplyConversationChanges } from './ApplyConversationChanges';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createParser } from 'eventsource-parser';
 import { Link } from 'react-router-dom';
 import { Square, ChevronDown, Network } from 'lucide-react';
-import { ChatDialog } from './ChatDialog';
 import { MarkdownSafeView } from '@/feature/artifact/MarkdownSafeView';
 import './conversation.css';
 import { PromptComposer } from '@/feature/composer';
@@ -25,13 +31,11 @@ import {
   ConversationSnapshot,
   pendingMessage,
   pendingSendKey,
-  ConversationRoute,
+  ConversationOptions,
   defaultRoute,
   conversationSendError,
   routeSelection,
 } from './conversationTypes';
-import { ConversationRoutePicker } from './ConversationRoutePicker';
-import { ConversationWorkflow, ExecutionMode } from './ConversationWorkflow';
 
 const labels: Record<string, string> = {
   queued: 'Aguardando envio',
@@ -66,11 +70,11 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   const [cancelling, setCancelling] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
-  const [routeDraft, setRouteDraft] = useState<ConversationRoute | null>(null);
+  const [optionsDraft, setOptionsDraft] = useState<ConversationOptions | null>(null);
+  const [section, setSection] = useState<SettingsSection>('model');
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [routeReady, setRouteReady] = useState(true);
   const [savingRoute, setSavingRoute] = useState(false);
-  const [workflowDraft, setWorkflowDraft] = useState<ExecutionMode>('single');
-  const [autoDraft, setAutoDraft] = useState(false);
   const sendingRef = useRef(false);
   const cursorRef = useRef(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -121,7 +125,12 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   }, [dataId]);
   useEffect(() => {
     const transcript = transcriptRef.current;
-    if (transcript && lastSeq !== undefined && renderedSeqRef.current !== lastSeq && followOutputRef.current) {
+    if (
+      transcript &&
+      lastSeq !== undefined &&
+      renderedSeqRef.current !== lastSeq &&
+      followOutputRef.current
+    ) {
       transcript.scrollTop = transcript.scrollHeight;
     }
     if (lastSeq !== undefined) renderedSeqRef.current = lastSeq;
@@ -199,34 +208,44 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     };
   }, [conversationId, token, queryClient, lock]);
 
-  async function send() {
-    if (sendingRef.current || !data || !draft.trim()) return;
+  async function send(job?: { plan: true } | { attempt: string }) {
+    if (sendingRef.current || !data || (!job && !draft.trim())) return;
+    const content = job
+      ? 'plan' in job
+        ? 'Execute o plano aprovado acima. Faça as alterações e rode as verificações do plano.'
+        : 'Retome a tarefa interrompida usando os arquivos recuperados. Revise o estado atual e conclua as verificações.'
+      : draft.trim();
+    const files = job ? [] : attachments;
+    const slot = job ? `${conversationId}:${'plan' in job ? 'plan' : job.attempt}` : conversationId;
     sendingRef.current = true;
     setSending(true);
     setError(null);
     const payload = {
-      content: draft.trim(),
+      content,
       expected_last_seq: data.last_seq,
       draft_session_id: conversationId,
-      attachment_ids: attachments.map((a) => a.attachment_id).filter(Boolean),
+      ...(job && ('plan' in job ? { execute_plan: true } : { recover_attempt_id: job.attempt })),
+      attachment_ids: files.map((a) => a.attachment_id).filter(Boolean),
       ...(data.route_revision !== undefined
         ? { expected_route_revision: data.route_revision }
         : {}),
     };
     try {
-      if (attachments.some((a) => !['local_ready', 'transferred'].includes(a.status)))
+      if (files.some((a) => !['local_ready', 'transferred'].includes(a.status)))
         throw new Error('Aguarde os anexos ou remova os que falharam.');
       const accepted = await client.request<{ turn_id: string; seq: number }>(
         `/v1/control-plane/conversations/${encodeURIComponent(conversationId)}/messages`,
-        { method: 'POST', body: pendingMessage(conversationId, payload) },
+        { method: 'POST', body: pendingMessage(slot, payload) },
       );
-      setDraft('');
       if (useLayoutStore.getState().promptHistoryEnabled)
         rememberPrompt(conversationId, payload.content);
       followOutputRef.current = true;
-      setAttachments([]);
-      clearComposerDraft(conversationId);
-      clearPendingSend(conversationId);
+      if (!job) {
+        setDraft('');
+        setAttachments([]);
+        clearComposerDraft(conversationId);
+      }
+      clearPendingSend(slot);
       // A persisted send is usable immediately. An overlapping background read
       // must neither keep the composer disabled nor hide the accepted message.
       await queryClient.cancelQueries({ queryKey });
@@ -245,13 +264,14 @@ export function ConversationPage({ conversationId }: { conversationId: string })
               state: 'queued',
               error: null,
               diff: '',
-              attachments: attachments.map((a) => ({
+              attachments: files.map((a) => ({
                 filename: a.filename,
                 attachment_id: a.attachment_id!,
               })),
+              access_mode: job ? 'workspace-write' : previous.access_mode,
               route: previous.route,
               route_revision: previous.route_revision,
-              execution_mode: previous.execution_mode,
+              execution_mode: previous.execution_mode === 'swarm' && !job ? 'swarm' : 'single',
             },
           ],
         };
@@ -259,9 +279,8 @@ export function ConversationPage({ conversationId }: { conversationId: string })
       void snapshot.refetch({ cancelRefetch: false });
       requestAnimationFrame(() => pageRef.current?.querySelector('textarea')?.focus());
     } catch (err) {
-      if (err instanceof ControlPlaneApiError && err.status === 409)
-        clearPendingSend(conversationId);
-      setError(conversationSendError(err, attachments.length > 0));
+      if (err instanceof ControlPlaneApiError && err.status === 409) clearPendingSend(slot);
+      setError(conversationSendError(err, files.length > 0));
       void snapshot.refetch();
     } finally {
       sendingRef.current = false;
@@ -288,16 +307,30 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     }
   }
 
+  const options: ConversationOptions | null = data
+    ? {
+        route: data.route ?? defaultRoute(data.executor === 'claude' ? 'claude' : 'codex'),
+        access_mode: data.access_mode,
+        execution_mode: data.execution_mode ?? 'single',
+        auto_route: data.auto_route ?? false,
+      }
+    : null;
+  function openSettings(target: SettingsSection) {
+    if (!options) return;
+    setOptionsDraft(options);
+    setRouteReady(options.route.connection_mode === 'direct');
+    setSettingsError(null);
+    setSection(target);
+  }
+
   async function saveRoute() {
-    if (!data || !routeDraft || !routeReady || savingRoute) return;
+    if (!data || !optionsDraft || (section === 'model' && !routeReady) || savingRoute) return;
     setSavingRoute(true);
-    setError(null);
+    setSettingsError(null);
     const body = {
-      route: routeSelection(routeDraft),
+      ...optionsDraft,
+      route: routeSelection(optionsDraft.route),
       expected_revision: data.route_revision ?? 0,
-      ...(data.execution_mode !== undefined
-        ? { execution_mode: workflowDraft, auto_route: autoDraft }
-        : {}),
     };
     try {
       await client.request(
@@ -309,9 +342,11 @@ export function ConversationPage({ conversationId }: { conversationId: string })
       );
       clearPendingSend(`route:${conversationId}`);
       await snapshot.refetch();
-      setRouteDraft(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível mudar a configuração.');
+      setOptionsDraft(null);
+    } catch (err) {
+      setSettingsError(
+        err instanceof Error ? err.message : 'Não foi possível mudar a configuração.',
+      );
       void snapshot.refetch();
     } finally {
       setSavingRoute(false);
@@ -336,7 +371,12 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     );
   const hasPendingTurn = data.turns.some((turn) => turn.state === 'queued');
   const active = data.turns.find((t) => t.state === 'running' || t.state === 'stopping');
-  const latestDiff = data.turns.findLast((t) => t.diff)?.id;
+  const latestDiff = data.turns.findLast(
+    (t) => t.diff && (t.access_mode ?? data.access_mode) === 'workspace-write',
+  )?.id;
+  const latestTurn = data.turns.at(-1)?.id;
+  const idle = !active && !hasPendingTurn && !sending;
+
   return (
     <div ref={pageRef} className="conversation-page" data-testid="conversation-page">
       <header className="conversation-header">
@@ -370,129 +410,193 @@ export function ConversationPage({ conversationId }: { conversationId: string })
             </Link>
           )}
           <section aria-label="Mensagens da conversa">
-            {data.turns.map((turn) => (
-              <section
-                key={turn.id}
-                data-testid={`conversation-turn-${turn.ordinal}`}
-                className="chat-turn"
-              >
-                <div className="chat-user">
-                  <h2 className="mb-1 text-sm font-semibold text-[#D1D1D1]">Você</h2>
-                  <p className="whitespace-pre-wrap break-words">{turn.content}</p>
-                  {turn.attachments.map((a) => (
-                    <p className="mt-2 break-words text-sm text-[#D1D1D1]" key={a.attachment_id}>
-                      Anexo: {a.filename}
-                    </p>
-                  ))}
-                </div>
-                <div className="chat-assistant">
-                  <h2 className="mb-2 text-sm font-semibold text-[#D1D1D1]">
-                    <ModelIdentity identity={turn.identity} />
-                  </h2>
-                  <details className="mb-2 text-xs text-[var(--text-muted)]">
-                    <summary className="min-h-[24px] w-fit cursor-pointer py-1">Rota usada</summary>
-                    <p>{(turn.route?.executor ?? data.executor) === 'codex' ? 'Codex' : 'Claude Code'}</p>
-                    <p>{(turn.effective_route ?? turn.route)?.target_ref || 'Padrão do agente'}</p>
-                    {turn.identity && <p>{turn.identity.source === 'cli' ? 'Modelo informado pela CLI' : 'Modelo informado pelo OmniRoute'}</p>}
-                  </details>
-                  {data.tools
-                    .filter((t) => t.turn_id === turn.id)
-                    .slice(-1)
-                    .map((tool) => (
-                      <p
-                        key={tool.seq}
-                        className="chat-activity"
-                        data-testid="agent-latest-activity"
-                      >
-                        {activityLabel(tool.payload.tool, tool.payload.detail)}
+            {data.turns.map((turn) => {
+              const effectiveRoute = turn.effective_route ?? turn.route;
+              const access = turn.access_mode ?? data.access_mode;
+              const events = data.tools.filter((event) => event.turn_id === turn.id);
+              const timeout =
+                turn.state === 'failed' &&
+                (/timeout/.test(turn.context_checkpoint?.failure_code ?? '') ||
+                  /limite de [0-9]+ segundos|tempo esgotado/i.test(turn.error ?? ''));
+              return (
+                <section
+                  key={turn.id}
+                  data-testid={`conversation-turn-${turn.ordinal}`}
+                  className="chat-turn"
+                >
+                  <div className="chat-user">
+                    <h2 className="mb-1 text-sm font-semibold text-[#D1D1D1]">Você</h2>
+                    <p className="whitespace-pre-wrap break-words">{turn.content}</p>
+                    {turn.attachments.map((a) => (
+                      <p className="mt-2 break-words text-sm text-[#D1D1D1]" key={a.attachment_id}>
+                        Anexo: {a.filename}
                       </p>
                     ))}
-                  {turn.response && (
-                    <div data-testid="agent-response">
-                      <MarkdownSafeView markdown={turn.response} bare />
+                  </div>
+                  <div className="chat-assistant">
+                    <div className="chat-turn-model">
+                      <h2>
+                        <ModelIdentity
+                          identity={turn.identity}
+                          route={effectiveRoute}
+                          pending={turn.state === 'running' || turn.state === 'queued'}
+                        />
+                      </h2>
+                      <span>
+                        <EffortMetadata identity={turn.identity} route={effectiveRoute} />
+                      </span>
                     </div>
-                  )}
-                  <CoordinationPanel turn={turn} />
-                  <div className="mt-3 flex flex-wrap items-center gap-3">
-                    <p role="status" className="text-sm text-[#D1D1D1]">
-                      {labels[turn.state]}
-                    </p>
-                    {['queued', 'running', 'stopping'].includes(turn.state) && (
-                      <button
-                        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#666] px-3 text-sm"
-                        disabled={turn.state === 'stopping' || cancelling === turn.id}
-                        onClick={() => void cancel(turn.id)}
+                    <details className="chat-route-detail">
+                      <summary>
+                        {effectiveRoute?.connection_mode === 'omniroute'
+                          ? `OmniRoute · ${effectiveRoute.target_ref}`
+                          : (effectiveRoute?.executor ?? data.executor) === 'codex'
+                            ? 'Codex direto'
+                            : 'Claude Code direto'}
+                      </summary>
+                      <p>
+                        {turn.identity
+                          ? turn.identity.source.startsWith('omniroute')
+                            ? 'Modelo informado pelo OmniRoute'
+                            : 'Modelo registrado pelo agente'
+                          : effectiveRoute?.target_kind === 'model' && effectiveRoute.target_ref
+                            ? 'Modelo selecionado para este pedido. O agente ainda não informou o modelo executado.'
+                            : 'A rota ainda não informou o modelo executado.'}
+                      </p>
+                      {turn.context_checkpoint?.route_reason && (
+                        <p>{turn.context_checkpoint.route_reason}</p>
+                      )}
+                      {turn.context_checkpoint?.execution?.identities &&
+                        turn.context_checkpoint.execution.identities.length > 1 && (
+                          <ul aria-label="Modelos informados durante o pedido">
+                            {turn.context_checkpoint.execution.identities.map((identity, index) => (
+                              <li key={`${identity.model}-${index}`}>
+                                <ModelIdentity identity={identity} />
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                    </details>
+                    <CoordinationPanel turn={turn} />
+                    <ConversationActivity
+                      conversationId={conversationId}
+                      turn={turn}
+                      events={events}
+                      onExtend={() => void snapshot.refetch({ cancelRefetch: false })}
+                    />
+                    {turn.response && (
+                      <div data-testid="agent-response">
+                        <MarkdownSafeView markdown={turn.response} bare />
+                      </div>
+                    )}
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <p role="status" className="text-sm text-[#D1D1D1]">
+                        {timeout ? 'Tempo esgotado' : labels[turn.state]}
+                      </p>
+                      {['queued', 'running', 'stopping'].includes(turn.state) && (
+                        <button
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#666] px-3 text-sm"
+                          disabled={turn.state === 'stopping' || cancelling === turn.id}
+                          onClick={() => void cancel(turn.id)}
+                        >
+                          <Square size={14} aria-hidden="true" />
+                          {turn.state === 'queued'
+                            ? 'Cancelar envio'
+                            : turn.state === 'stopping'
+                              ? 'Interrompendo…'
+                              : 'Parar'}
+                        </button>
+                      )}
+                    </div>
+                    {turn.error && (
+                      <p
+                        role="alert"
+                        className="mt-2 whitespace-pre-wrap break-words text-sm text-[#FCA5A5]"
                       >
-                        <Square size={14} aria-hidden="true" />
-                        {turn.state === 'queued'
-                          ? 'Cancelar envio'
-                          : turn.state === 'stopping'
-                            ? 'Interrompendo…'
-                            : 'Parar'}
-                      </button>
+                        {turn.error}
+                      </p>
+                    )}
+                    {turn.coordination?.run_id && ['failed', 'cancelled'].includes(turn.state) && (
+                      <ConversationRecovery
+                        conversationId={conversationId}
+                        turnId={turn.id}
+                        allowResume={idle && turn.id === latestTurn}
+                        resume={(attempt) => void send({ attempt })}
+                      />
+                    )}
+                    {turn.id === latestTurn &&
+                      idle &&
+                      turn.state === 'completed' &&
+                      access === 'read-only' &&
+                      turn.response &&
+                      (turn.coordination?.plan ||
+                        turn.coordination?.native_tasks?.length ||
+                        /planej|plano|proponha/i.test(turn.content)) && (
+                        <button
+                          type="button"
+                          className="chat-save mt-3"
+                          onClick={() => void send({ plan: true })}
+                        >
+                          Executar plano
+                        </button>
+                      )}
+                    {turn.diff && access === 'workspace-write' && (
+                      <section className="chat-result" aria-label="Alterações da conversa">
+                        <h3>Alterações na cópia</h3>
+                        {turn.state !== 'completed' && (
+                          <p className="chat-activity">Esta execução deixou alterações parciais.</p>
+                        )}
+                        {turn.id === latestDiff && !active && !hasPendingTurn && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ApplyConversationChanges conversationId={conversationId} inline />
+                            <Link
+                              className="chat-text-button"
+                              to={`/workspace?chat=${encodeURIComponent(conversationId)}`}
+                            >
+                              Revisar arquivos
+                            </Link>
+                            <button
+                              type="button"
+                              className="chat-text-button"
+                              onClick={() => pageRef.current?.querySelector('textarea')?.focus()}
+                            >
+                              Pedir ajustes
+                            </button>
+                          </div>
+                        )}
+                        <details>
+                          <summary>Ver comparação</summary>
+                          <pre>{turn.diff}</pre>
+                        </details>
+                      </section>
+                    )}
+                    {access === 'direct-write' && (
+                      <p className="chat-access-caption">
+                        Edição direta na pasta {data.project_name ?? 'selecionada'}.
+                      </p>
                     )}
                   </div>
-                  {turn.error && (
-                    <p
-                      role="alert"
-                      className="mt-2 whitespace-pre-wrap break-words text-sm text-[#FCA5A5]"
-                    >
-                      {turn.error}
-                    </p>
-                  )}
-                  {data.tools.some((t) => t.turn_id === turn.id) && (
-                    <details className="chat-activity">
-                      <summary className="w-fit cursor-pointer py-2">Atividade do agente</summary>
-                      {data.tools
-                        .filter((t) => t.turn_id === turn.id)
-                        .map((tool) => (
-                          <div key={tool.seq} className="my-2">
-                            <p>{activityLabel(tool.payload.tool, tool.payload.detail)}</p>
-                            {tool.payload.detail && (
-                              <pre className="whitespace-pre-wrap break-all text-xs">
-                                {tool.payload.detail}
-                              </pre>
-                            )}
-                          </div>
-                        ))}
-                    </details>
-                  )}
-                  {turn.diff && (
-                    <details className="mt-3 text-sm">
-                      <summary className="w-fit cursor-pointer py-2">Revisar alterações</summary>
-                      <p className="my-2 text-[#D1D1D1]">
-                        Alterações registradas na cópia desta conversa.
-                      </p>
-                      {turn.id === latestDiff && !active && !hasPendingTurn && data.access_mode === 'workspace-write' && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link className="chat-text-button" to={`/workspace?chat=${encodeURIComponent(conversationId)}`}>
-                            Revisão por arquivo
-                          </Link>
-                          <ApplyConversationChanges conversationId={conversationId} />
-                        </div>
-                      )}
-                      <pre className="whitespace-pre-wrap break-all rounded-lg border border-[#666] p-3 text-xs">
-                        {turn.diff}
-                      </pre>
-                    </details>
-                  )}
-                </div>
-              </section>
-            ))}
+                </section>
+              );
+            })}
           </section>
         </div>
       </div>
       <div className="chat-dock">
         {historyAboveEnd && (
           <div className="chat-dock-inner flex justify-end">
-            <button type="button" className="chat-text-button" onClick={() => {
-              const transcript = transcriptRef.current;
-              if (!transcript) return;
-              followOutputRef.current = true;
-              transcript.scrollTop = transcript.scrollHeight;
-              setHistoryAboveEnd(false);
-              pageRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
-            }}>
+            <button
+              type="button"
+              className="chat-text-button"
+              onClick={() => {
+                const transcript = transcriptRef.current;
+                if (!transcript) return;
+                followOutputRef.current = true;
+                transcript.scrollTop = transcript.scrollHeight;
+                setHistoryAboveEnd(false);
+                pageRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+              }}
+            >
               <ChevronDown size={16} aria-hidden="true" />
               Ir para a última mensagem
             </button>
@@ -521,30 +625,14 @@ export function ConversationPage({ conversationId }: { conversationId: string })
                 hideModeSelector
                 toolbarStart={
                   <>
+                    {data.route_revision !== undefined && options && (
+                      <ConversationControls
+                        options={options}
+                        onOpen={openSettings}
+                        disabled={sending}
+                      />
+                    )}
                     {attachControl}
-                    {data.route_revision !== undefined ? (
-                      <button
-                        className="chat-choice"
-                        type="button"
-                        aria-label={`${data.executor === 'codex' ? 'Codex' : 'Claude Code'} · ${data.route?.target_ref || 'Padrão do agente'}. Trocar modelo ou combo`}
-                        aria-haspopup="dialog"
-                        onClick={() => {
-                          setWorkflowDraft(data.execution_mode ?? 'single');
-                          setAutoDraft(data.auto_route ?? false);
-                          setRouteDraft(
-                            routeSelection(
-                              data.route ?? defaultRoute(data.executor as 'codex' | 'claude'),
-                            ),
-                          );
-                        }}
-                      >
-                        <span>
-                          {data.executor === 'codex' ? 'Codex' : 'Claude Code'} ·{' '}
-                          {data.route?.target_ref || 'Padrão do agente'}
-                        </span>
-                        <ChevronDown size={14} aria-hidden="true" />
-                      </button>
-                    ) : null}
                   </>
                 }
                 slashCommands={conversationCommands}
@@ -581,104 +669,24 @@ export function ConversationPage({ conversationId }: { conversationId: string })
               {error}
             </div>
           )}
-          <p className="mt-2 text-xs text-[var(--text-muted)]">
-            {data.access_mode === 'read-only' ? 'Somente leitura' : 'Edições em cópia isolada'} ·{' '}
-            {data.route?.connection_mode === 'omniroute' ? 'OmniRoute' : 'Conta do agente'} ·{' '}
-            {data.execution_mode === 'swarm' ? 'Coordenação de agentes' : 'Um agente'}
-          </p>
         </div>
       </div>
-      <ChatDialog
-        title="Configuração da conversa"
-        open={Boolean(routeDraft)}
-        onOpenChange={(open) => {
-          if (!open && !savingRoute) setRouteDraft(null);
-        }}
-      >
-        {routeDraft && (
-          <div className="mt-3 rounded-lg border border-[#666] p-3">
-            <p className="mb-3 text-sm text-[#D1D1D1]">
-              A mesma conversa continua com seus arquivos e histórico. A escolha vale para os
-              próximos envios; mensagens já na fila mantêm a configuração anterior.
-            </p>
-            <fieldset className="chat-agent-options">
-              <legend>Agente</legend>
-              {[
-                { id: 'codex', name: 'Codex' },
-                { id: 'claude', name: 'Claude Code' },
-              ].map((agent) => (
-                <label key={agent.id}>
-                  <input
-                    type="radio"
-                    name="conversation-agent"
-                    checked={routeDraft.executor === agent.id}
-                    disabled={savingRoute}
-                    onChange={() => setRouteDraft(defaultRoute(agent.id as 'codex' | 'claude'))}
-                  />
-                  {agent.name}
-                </label>
-              ))}
-            </fieldset>
-            <ConversationRoutePicker
-              value={routeDraft}
-              onChange={setRouteDraft}
-              onReadyChange={setRouteReady}
-              disabled={savingRoute}
-            />
-            {data.execution_mode !== undefined && (
-              <ConversationWorkflow
-                mode={workflowDraft}
-                automatic={autoDraft}
-                onChange={(mode, automatic) => {
-                  setWorkflowDraft(mode);
-                  setAutoDraft(automatic);
-                }}
-                disabled={savingRoute}
-              />
-            )}
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="min-h-11 rounded border border-[#666] px-3 text-sm disabled:opacity-50"
-                disabled={savingRoute || !routeReady}
-                onClick={() => void saveRoute()}
-              >
-                {savingRoute ? 'Salvando…' : 'Usar nos próximos envios'}
-              </button>
-              <button
-                type="button"
-                className="min-h-11 rounded border border-[#666] px-3 text-sm"
-                disabled={savingRoute}
-                onClick={() => setRouteDraft(null)}
-              >
-                Cancelar troca
-              </button>
-            </div>
-          </div>
-        )}
-      </ChatDialog>
+      {optionsDraft && (
+        <ConversationSettings
+          section={section}
+          options={optionsDraft}
+          onChange={setOptionsDraft}
+          onSection={setSection}
+          path={data.project_root}
+          ready={routeReady}
+          onReadyChange={setRouteReady}
+          saving={savingRoute}
+          onSave={() => void saveRoute()}
+          onClose={() => setOptionsDraft(null)}
+          saveLabel="Usar nos próximos envios"
+          error={settingsError}
+        />
+      )}
     </div>
-  );
-}
-
-function activityLabel(tool?: string, detail?: string) {
-  try {
-    const value = JSON.parse(detail || '{}');
-    if (value.command) return String(value.command).slice(0, 180);
-    if (value.path) return `${tool || 'Lendo'} ${value.path}`;
-  } catch {
-    /* plain metadata */
-  }
-  return (
-    (
-      {
-        command_execution: 'Executando comando',
-        file_change: 'Atualizando arquivos',
-        web_search: 'Pesquisando',
-        mcp_tool_call: 'Usando ferramenta',
-      } as Record<string, string>
-    )[tool || ''] ||
-    tool ||
-    'Atividade do agente'
   );
 }

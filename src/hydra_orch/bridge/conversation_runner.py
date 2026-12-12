@@ -13,6 +13,7 @@ from contextlib import ExitStack
 from typing import Awaitable, Callable
 
 from hydra_orch.bridge.worker_runner import filter_worker_env, cancel_process_tree
+from hydra_orch.bridge.conversation_observation import ConversationObservation
 from hydra_orch.bridge.pty_runner import _bundled_codex_needs_no_daemon
 from hydra_orch.bridge.agent_executable import (
     format_windows_cmd_commandline,
@@ -112,7 +113,9 @@ class ConversationRunner:
             result.append({"id": driver, "name": "Codex" if driver == "codex" else "Claude Code",
                            "available": bool(executable), "streaming": True,
                            "authenticated": await self.login_status(driver, executable) if executable else False,
-                           "native_resume": True, "access_modes": ["read-only", "workspace-write"]})
+                           "native_resume": True, "access_modes": [
+                               "read-only", "workspace-write", *(["direct-write"] if driver == "codex" else []),
+                           ]})
         return result
 
     async def cancel(self, turn_id: str):
@@ -211,21 +214,33 @@ class ConversationRunner:
                 if await asyncio.to_thread(_bundled_codex_needs_no_daemon, executable):
                     args += ["--no-daemon"]
                 args += gateway_args
+                access = conversation["access_mode"]
+                if access == "direct-write":
+                    access = "workspace-write"
+                    args += ["-c", "sandbox_workspace_write.writable_roots=[]",
+                             "-c", "sandbox_workspace_write.network_access=false",
+                             "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+                             "-c", "sandbox_workspace_write.exclude_tmpdir=true",
+                             "-c", "features.multi_agent=false"]
+                if route.get("effort"):
+                    args += ["-c", 'model_reasoning_effort=' + json.dumps(route['effort'])]
                 args += ["--cd", str(cwd), "--ask-for-approval", "never", "exec"]
                 if conversation.get("workspace_kind") == "folder" and not session:
                     args += ["--skip-git-repo-check"]
                 # exec resume has a distinct CLI contract; sandbox is a global option.
                 if session:
-                    args[prefix_len:prefix_len] = ["--sandbox", conversation["access_mode"]]
+                    args[prefix_len:prefix_len] = ["--sandbox", access]
                     args += ["resume"]
                     if conversation.get("workspace_kind") == "folder":
                         args += ["--skip-git-repo-check"]
                     args += ["--json", session, "-"]
                 else:
-                    args += ["--sandbox", conversation["access_mode"], "--json", "-"]
+                    args += ["--sandbox", access, "--json", "-"]
                 if target:
                     args += ['--model', target]
             elif driver == "claude":
+                if conversation['access_mode'] == 'direct-write':
+                    raise ContractViolation('invalid_access_mode', 'O Claude Code trabalha em uma cópia do projeto.')
                 args = [*base_cmd, "--print", "--verbose", "--output-format", "stream-json",
                         "--include-partial-messages", "--permission-mode", "dontAsk",
                         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
@@ -237,6 +252,8 @@ class ConversationRunner:
                     args += ["--resume", session]
                 if target:
                     args += ['--model', target]
+                if route.get("effort"):
+                    args += ['--effort', route['effort']]
             else:
                 raise ContractViolation("agent_unavailable", "Este agente ainda não suporta conversa. Escolha Codex ou Claude Code.")
             if conversation.get("workspace_kind") == "folder":
@@ -293,6 +310,14 @@ class ConversationRunner:
         partial = False
         observed_agents = {}
         identities = []
+        observation = ConversationObservation(driver, conversation.get('route') or {}, observed, environment)
+
+        def agent_failure(message):
+            if observed.get('http_status') == 429:
+                return ContractViolation('gateway_quota', 'O OmniRoute atingiu um limite de cota. Aguarde a renovação ou escolha outra rota.')
+            if observed.get('http_status') in {401, 403}:
+                return ContractViolation('gateway_access_denied', 'O OmniRoute recusou a conexão do modelo. Confira a conta no gateway.')
+            return ContractViolation('agent_failed', redact_text(str(message)))
 
         async def read_errors():
             while chunk := await process.stderr.read(4096):
@@ -301,6 +326,25 @@ class ConversationRunner:
                     del stderr[:-32768]
 
         errors_task = asyncio.create_task(read_errors())
+        deadline = conversation.get('_deadline')
+
+        async def publish(event):
+            kind, payload = event
+            if deadline and kind in {'agent.update', 'agent.tasks', 'tool.completed'}:
+                deadline.activity()
+            if kind == 'execution.model':
+                identities.append(payload)
+                del identities[:-50]
+            await emit(kind, payload)
+
+        async def poll_upstream():
+            while True:
+                event = await observation.refresh_model()
+                if event:
+                    await publish(event)
+                await asyncio.sleep(.25)
+
+        model_task = asyncio.create_task(poll_upstream()) if 'models' in observed or observation.session else None
         try:
             await emit("process.started", {"pid": process.pid})
             process.stdin.write(prompt.encode("utf-8"))
@@ -308,7 +352,6 @@ class ConversationRunner:
             process.stdin.close()
             async def consume():
                 nonlocal text_seen, partial
-                from hydra_orch.core.model_selection import cli_reported_model, observed_identity
                 while line := await process.stdout.readline():
                     try:
                         event = json.loads(line)
@@ -317,10 +360,8 @@ class ConversationRunner:
                     if not isinstance(event, dict):
                         continue
                     kind = event.get("type")
-                    identity = observed_identity(cli_reported_model(driver, event), 'cli', conversation.get('route') or {})
-                    if identity and identity not in identities and len(identities) < 50:
-                        identities.append(identity)
-                        await emit('execution.model', identity)
+                    for entry in observation.events(event):
+                        await publish(entry)
                     from hydra_orch.bridge.agent_observation import observations
                     for agent in observations(driver, event, observed_agents):
                         if agent['id'] in observed_agents or len(observed_agents) < 128:
@@ -339,23 +380,22 @@ class ConversationRunner:
                             item = event.get("item", {})
                             if item.get("type") == "agent_message" and kind == "item.completed":
                                 text_seen = True
-                                await emit("text.delta", {"text": item.get("text", "") + "\n"})
-                            elif item.get("type") in {"command_execution", "file_change", "mcp_tool_call", "web_search"}:
-                                await emit("tool.started" if kind == "item.started" else "tool.completed", {"tool": item.get("type"), "detail": redact_text(json.dumps(item, ensure_ascii=False))[:12000]})
+                                if item.get('phase') != 'commentary':
+                                    if deadline:
+                                        deadline.activity()
+                                    await emit("text.delta", {"text": item.get("text", "") + "\n"})
                         elif kind in {"error", "turn.failed"}:
                             error = event.get("message") or event.get("error", {}).get("message") or "Falha ao executar Codex. Confira o login e tente novamente."
-                            raise ContractViolation("agent_failed", redact_text(str(error)))
+                            raise agent_failure(error)
                     else:
                         if kind == "stream_event":
                             inner = event.get("event", {})
                             delta = inner.get("delta", {})
                             if delta.get("type") == "text_delta":
                                 partial = text_seen = True
+                                if deadline:
+                                    deadline.activity()
                                 await emit("text.delta", {"text": delta.get("text", "")})
-                            if inner.get("type") == "content_block_start":
-                                block = inner.get("content_block", {})
-                                if block.get("type") == "tool_use":
-                                    await emit("tool.started", {"tool": block.get("name", "Ferramenta")})
                         elif kind == "assistant" and not partial:
                             for block in event.get("message", {}).get("content", []):
                                 if block.get("type") == "text":
@@ -365,19 +405,32 @@ class ConversationRunner:
                             if event.get("permission_denials"):
                                 await emit("tool.permission_denied", {"tool": "Permissão necessária", "detail": "Uma ação exige permissão adicional. Revise o pedido ou use o terminal para autorizar essa operação."})
                             if event.get("is_error"):
-                                raise ContractViolation("agent_failed", redact_text(str(event.get("result") or event.get("errors") or "Conecte sua conta Claude Code e tente novamente.")))
+                                raise agent_failure(event.get("result") or event.get("errors") or "Conecte sua conta Claude Code e tente novamente.")
                 await process.wait()
+            consumer = asyncio.create_task(consume())
             try:
-                await asyncio.wait_for(consume(), timeout=1800)
+                if deadline:
+                    await deadline.wait(consumer, 1800)
+                else:
+                    await asyncio.wait_for(consumer, timeout=1800)
             except asyncio.TimeoutError as exc:
-                raise ContractViolation("agent_timeout", "O agente atingiu o tempo máximo deste turno. Envie uma nova mensagem para continuar.") from exc
+                raise ContractViolation("agent_timeout", "O tempo deste pedido se esgotou. Revise os arquivos disponíveis ou continue na conversa.") from exc
+            finally:
+                if not consumer.done():
+                    consumer.cancel()
+                    await asyncio.gather(consumer, return_exceptions=True)
             await errors_task
             if process.returncode != 0:
                 detail = redact_text(stderr.decode("utf-8", errors="replace"))[-3000:]
-                raise ContractViolation("agent_failed", detail or "O agente encerrou sem responder. Confira o login e tente novamente.")
+                raise agent_failure(detail or "O agente encerrou sem responder. Confira o login e tente novamente.")
             if not text_seen:
                 raise ContractViolation("agent_empty_response", "O agente encerrou sem uma resposta. Confira sua conexão e tente novamente.")
         finally:
+            if model_task:
+                model_task.cancel()
+                await asyncio.gather(model_task, return_exceptions=True)
+            if last_model := await observation.refresh_model():
+                identities.append(last_model[1])
             await asyncio.to_thread(transport.close)
             if process.returncode is None:
                 await cancel_process_tree(process.pid)
@@ -390,11 +443,6 @@ class ConversationRunner:
             if observed.get('models'):
                 metrics['models'] = observed['models']
                 metrics['model_source'] = observed['source']
-                from hydra_orch.core.model_selection import observed_identity
-                for model in observed['models']:
-                    identity = observed_identity(model, observed['source'], conversation.get('route') or {})
-                    if identity:
-                        identities.append(identity)
             if identities:
                 metrics['identity'] = identities[-1]
                 metrics['identities'] = identities

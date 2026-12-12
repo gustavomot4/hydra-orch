@@ -476,8 +476,8 @@ export function HydraShell() {
                         hideModeSelector
                         toolbarStart={
                           <>
-                            {attachControl}
                             {slot.toolbar}
+                            {attachControl}
                           </>
                         }
                         className="chat-composer"

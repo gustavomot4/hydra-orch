@@ -413,7 +413,14 @@ async def test_failed_plain_folder_conversation_can_continue_without_recreating_
 async def test_worker_timeout_is_specific_and_retains_diagnostics(service, tmp_path):
     class SlowWorker(CoordinatedCLI):
         async def invocation(self, child, cwd):
-            return [sys.executable, '-c', "import time;print('worker-started',flush=True);time.sleep(30)"], {}, ExitStack(), {}
+            script = (
+                "import json, time; from pathlib import Path;"
+                "Path('a.py').write_text('answer = 42\\n', encoding='utf-8');"
+                "print(json.dumps({'type':'item.completed','item':{'type':'file_change',"
+                "'status':'completed','changes':[{'path':'a.py','kind':'add'}]}}),flush=True);"
+                "time.sleep(30)"
+            )
+            return [sys.executable, '-c', script], {}, ExitStack(), {}
 
     service.runner = SlowWorker({'objective':'Bounded worker execution','tasks':[task('a')]}, tmp_path/'unused')
     service.worker_timeout_seconds = 1
@@ -421,13 +428,38 @@ async def test_worker_timeout_is_specific_and_retains_diagnostics(service, tmp_p
     await service._execute(await service.claim())
     turn = (await service.snapshot(cid))['turns'][0]
     assert turn['state'] == 'failed'
-    assert 'limite de 1 segundos' in turn['error']
-    assert 'sem consolidação final' in turn['error']
+    assert turn['context_checkpoint']['failure_code'] == 'coordinator_worker_timeout'
+    assert 'Tempo esgotado após 1 s' in turn['error']
+    assert 'arquivos preservados' in turn['error']
     assert 'antes de executar as verificações' not in turn['error']
     assert turn['coordination']['phase'] == 'stopped'
-    assert 'limite de 1 segundos' in turn['coordination']['tasks']['a']['summary']
+    assert 'Tempo esgotado após 1 s' in turn['coordination']['tasks']['a']['summary']
     detail = await service.runs.get_run_detail(turn['coordination']['run_id'])
     assert detail['tasks'][0]['current_attempt']['process_status'] == 'timed_out'
+    snapshot = await service.snapshot(cid)
+    attempt = (await service.review_recovery(cid, turn['id']))['attempts'][0]
+    assert attempt['files'] == ['a.py']
+    comparison = (await service.review_recovery(cid, turn['id'], attempt['attempt_id'], 'a.py'))['attempts'][0]
+    assert '+answer = 42' in comparison['diff']
+    events = await service.events(cid)
+    file_seq = next(event['seq'] for event in events if event['type'] == 'tool.completed')
+    assert file_seq < next(event['seq'] for event in events if event['type'] == 'turn.failed')
+    assert not (service.runs.repo_root / 'a.py').exists()
+
+    async def continue_from_copy(turn, conv, prompt, cwd, emit):
+        assert (cwd / 'a.py').read_text(encoding='utf-8').strip() == 'answer = 42'
+        assert conv['access_mode'] == 'workspace-write'
+        assert conv['execution_mode'] == 'single'
+        await emit('text.delta', {'text': 'Recuperei o arquivo da tentativa.'})
+
+    service.runner.run = continue_from_copy
+    await service.send(cid, content='Retome a tarefa', idempotency_key='recovery-chat-message-0001',
+                       expected_last_seq=snapshot['last_seq'], recover_attempt_id=attempt['attempt_id'])
+    await service._execute(await service.claim())
+    recovered = (await service.snapshot(cid))['turns'][-1]
+    assert recovered['state'] == 'completed', recovered['error']
+    assert '+answer = 42' in recovered['diff']
+    assert not (service.runs.repo_root / 'a.py').exists()
 
 
 def test_server_passes_configured_worker_timeout_to_conversations(service, monkeypatch):

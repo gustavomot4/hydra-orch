@@ -297,7 +297,7 @@ export function AgentWorkspacePage() {
                       </span>
                       <strong>{node.title}</strong>
                       <span>
-                        {node.role === 'validation' ? 'Hydra · Verificação local' : <ModelIdentity identity={node.identity} />}
+                        {node.role === 'validation' ? 'Hydra · Verificação local' : <ModelIdentity identity={node.identity} route={node.route} />}
                       </span>
                       <p>{node.action}</p>
                     </button>

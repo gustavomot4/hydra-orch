@@ -19,6 +19,8 @@ Diretório canônico para scripts SQL versionados de evolução de esquema do SQ
 - `rollback/0003_ui_automation.sql`: Down explícito de `0003_ui_automation.sql` para `0002`, preservando dados até confirmação/estado vazio.
 - `0004_conversation.sql`: Conversas independentes de runs, turnos enfileirados, idempotência, lease e eventos de resposta. Vincula sessões antigas e preserva mensagens, sem disparar execuções.
 - `rollback/0004_conversation.sql`: Retorno a `0003` apenas se não houver nenhuma conversa ou histórico importado.
+- `0007_conversation_access.sql` guarda o acesso de cada turno e a opção de coordenação automática. Também registra a tentativa de origem quando o usuário retoma um trabalho interrompido.
+- `rollback/0007_conversation_access.sql` só retorna à versão anterior quando os campos novos puderem ser removidos sem perder escolhas ou referências.
 
 ## Operação T10
 

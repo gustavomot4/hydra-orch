@@ -7,7 +7,7 @@ export function taskState(
 ) {
   const validation = (progress?.operation ?? task.operation) === 'validate';
   let state = progress?.state ?? 'planned';
-  const working = ['starting', 'running', 'repairing'].includes(state);
+  const working = ['starting', 'running', 'repairing', 'reviewing'].includes(state);
   if (working && ['failed', 'cancelled'].includes(turnState ?? ''))
     state = 'stopped';
   if (working && turnState === 'stopping') state = 'stopping';
@@ -32,11 +32,12 @@ export function taskState(
     ? 'success'
     : ['failed', 'rejected'].includes(state)
       ? 'error'
-      : ['starting', 'running', 'repairing'].includes(state)
+      : ['starting', 'running', 'repairing', 'reviewing'].includes(state)
         ? 'info'
         : 'muted';
-  const symbol = tone === 'success' ? '✓' : tone === 'error' ? '!' : tone === 'info' ? '▶' : '◇';
-  return { state, label: labels[state] ?? 'Estado não informado', tone, symbol, validation };
+  const symbol = tone === 'success' ? '✓' : tone === 'error' ? '!' : tone === 'info' ? '⋯' : '◌';
+  const timeout = state === 'failed' && /tempo esgotado|limite de \d+ segundos/i.test(progress?.summary ?? '');
+  return { state, label: timeout ? 'Tempo esgotado' : labels[state] ?? 'Estado não informado', tone, symbol, validation };
 }
 
 export function checkDuration(seconds: number) {

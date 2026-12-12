@@ -19,7 +19,9 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from hydra_orch.core.conversation_route import ConversationRoute
+from hydra_orch.bridge.conversation_observation import ConversationObservation
+from hydra_orch.bridge.worker_deadline import WorkerDeadline
+from hydra_orch.core.conversation_route import ConversationRoute, selection_of
 from hydra_orch.core.folder_workspace import files
 from hydra_orch.core.git_workspace import is_link_or_junction
 from hydra_orch.core.node_check import BINARIES
@@ -163,13 +165,18 @@ def planning_sources(cwd, inventory, *, budget_chars=16000):
 
 
 class ConversationCoordinator:
-    def __init__(self, runs, runner, routes=None, *, worker_timeout_seconds=300, structured_timeout_seconds=180, execution_timeout_seconds=900, total_timeout_seconds=3600):
+    def __init__(self, runs, runner, routes=None, *, worker_timeout_seconds=300, structured_timeout_seconds=180, execution_timeout_seconds=None, total_timeout_seconds=3600):
         self.runs, self.runner, self.routes, self.store = runs, runner, routes, runs.store
         self.structured_timeout_seconds = structured_timeout_seconds
         self.worker_timeout_seconds = worker_timeout_seconds
-        self.execution_timeout_seconds = execution_timeout_seconds
+        self.execution_timeout_seconds = execution_timeout_seconds or max(900, worker_timeout_seconds * 3)
         self.total_timeout_seconds = total_timeout_seconds
         self.active = {}
+        self.deadlines: dict[tuple[str, str], WorkerDeadline] = {}
+
+    def extend_worker(self, turn_id, task_id):
+        deadline = self.deadlines.get((turn_id, task_id))
+        return bool(deadline and deadline.extend())
 
     async def _structured(self, job_id, conv, cwd, prompt, schema, emit):
         texts = []
@@ -183,8 +190,10 @@ class ConversationCoordinator:
                 texts.append(payload['text'])
             elif kind == 'execution.metrics' and planning:
                 await emit(kind, payload)
-            elif kind.startswith('tool.'):
+            elif kind == 'execution.model' and planning:
                 await emit(kind, payload)
+            elif kind.startswith('tool.') or kind in {'agent.update', 'agent.summary'}:
+                await emit(kind, {**payload, 'stage': 'planning' if planning else 'review'})
             elif kind == 'process.started':
                 await emit('coordinator.process', {'job_id': job_id, 'pid': payload['pid']})
         try:
@@ -250,7 +259,7 @@ class ConversationCoordinator:
 
     async def select_route(self, category, conv, *, excluded_target=None):
         route = conv.get('route') or ConversationRoute(executor=conv['executor']).model_dump()
-        root = {key: route[key] for key in ('executor', 'connection_mode', 'target_kind', 'target_ref')}
+        root = selection_of(route)
         if not conv.get('auto_route') or self.routes is None:
             return root, 'Seleção explícita da conversa.'
         return await self.routes.choose(
@@ -446,7 +455,8 @@ class ConversationCoordinator:
                        base_sha=base,base_branch=runs.git_workspace._run_git(['branch','--show-current'],cwd=cwd).stdout.strip(),
                        tasks=specs,orchestration_mode='swarm' if len(specs)>1 else 'relay',
                        integration_policy='agent_review_in_isolation',idempotency_key=turn['id'],
-                       budget_policy=BudgetPolicy(max_parallel_worktrees=2,max_attempts=2,max_wall_seconds=900))
+                       budget_policy=BudgetPolicy(max_parallel_worktrees=2, max_attempts=2,
+                                                  max_wall_seconds=max(1, int(self.execution_timeout_seconds))))
         await runs.submit_run(spec)
         # Admission is serialized before dispatch; parallel workers must not race
         # the queued -> running revision transition.
@@ -484,17 +494,56 @@ class ConversationCoordinator:
                 for ordinal in (1, 2):
                     await progress('starting' if ordinal == 1 else 'repairing')
                     args, env, transport, observed = await self.runner.invocation(child, Path('.'))
+                    observer = ConversationObservation(route['executor'], route, observed, env)
+                    reported_start = False
+                    async def worker_event(kind, payload):
+                        nonlocal reported_start
+                        if kind == 'worker.deadline' and not reported_start:
+                            reported_start = True
+                            if ordinal == 1:
+                                await progress('running', identity=observer.identity)
+                        if kind == 'execution.model':
+                            await emit('coordinator.identity', {'task_id': task.id, 'identity': payload})
+                        else:
+                            await emit(kind, {**payload, 'task_id': task.id, 'task_title': task.title, 'attempt': ordinal})
+
+                    deadline = WorkerDeadline(worker_event)
+                    async def worker_line(line):
+                        try:
+                            frame = json.loads(line)
+                        except ValueError:
+                            return
+                        for kind, payload in observer.events(frame, messages=True):
+                            if kind in {'tool.completed', 'agent.update', 'agent.tasks'}:
+                                deadline.activity()
+                            await worker_event(kind, payload)
+
+                    async def observe_model():
+                        while True:
+                            if entry := await observer.refresh_model():
+                                await worker_event(*entry)
+                            await asyncio.sleep(.25)
+
+                    deadline_key = (turn['id'], task.id)
+                    self.deadlines[deadline_key] = deadline
+                    observer_task = asyncio.create_task(observe_model()) if 'models' in observed or observer.session else None
                     try:
                         outcome = await runs.execute_task_attempt(
                             run_id, task_ids[task.id], execution_base_sha=execution_base,
                             model=route['target_ref'] or 'native-default', custom_command=args, allowed_env=env,
                             prompt=objective + repair_instructions, forbidden_paths=forbidden,
                             resume_from_attempt_id=previous_attempt, allow_retry_from_terminal=ordinal > 1,
+                            on_worker_line=worker_line, worker_deadline=deadline,
                         )
                     finally:
+                        self.deadlines.pop(deadline_key, None)
+                        if observer_task:
+                            observer_task.cancel()
+                            await asyncio.gather(observer_task, return_exceptions=True)
                         await asyncio.to_thread(transport.close)
                     result = outcome.result
-                    identity = self.worker_identity(outcome.worker_raw.get('output', ''), observed, route)
+                    await observer.refresh_model()
+                    identity = observer.identity or self.worker_identity(outcome.worker_raw.get('output', ''), observed, route)
                     history.append({
                         'id': outcome.attempt.attempt_id, 'ordinal': ordinal, 'route': route,
                         'identity': identity, 'state': result.task_status.value,
@@ -532,14 +581,23 @@ class ConversationCoordinator:
 
                 if result.task_status != TaskStatus.READY_FOR_REVIEW:
                     if result.process_status == ProcessStatus.TIMED_OUT:
-                        message = f'O agente atingiu o limite de {self.worker_timeout_seconds:g} segundos na tarefa: {task.title}.'
+                        limit = self.worker_timeout_seconds + deadline.extra_seconds
+                        minutes, seconds = divmod(int(limit), 60)
+                        duration = f"{minutes} min {seconds} s" if minutes and seconds else f"{minutes} min" if minutes else f"{seconds} s"
+                        await progress('failed', summary=f'Tempo esgotado após {duration}.', identity=identity)
+                        raise ContractViolation('coordinator_worker_timeout', f'Tempo esgotado após {duration}. Abra os arquivos preservados para revisar ou retomar a tarefa.')
+                    if observed.get('http_status') in {401, 403, 429} and result.exit_code:
+                        status = observed['http_status']
+                        message = ('O OmniRoute atingiu um limite de cota. Aguarde a renovação ou escolha outra rota.'
+                                   if status == 429 else 'O OmniRoute recusou a conexão. Confira a conta no gateway.')
                         await progress('failed', summary=message, identity=identity)
-                        raise ContractViolation('coordinator_worker_timeout', message + f' A execução {run_id} e os registros disponíveis foram preservados para revisão, sem consolidação final.')
+                        raise ContractViolation('gateway_quota' if status == 429 else 'gateway_access_denied', message)
                     await progress('failed', summary=result.summary, identity=identity)
                     reason = ('O agente encerrou com erro antes de executar as verificações' if not result.checks_executed
                               else 'A tarefa não passou pelas verificações')
                     evidence = '\n'.join(f'{c.check_id}: exit {c.exit_code}; stdout={c.stdout_artifact_id}; stderr={c.stderr_artifact_id}' for c in result.checks_executed)
                     raise ContractViolation('coordinator_worker_failed', f'{reason}: {task.title}. {result.summary}\n{evidence}\nA execução {run_id} foi preservada para revisão.')
+                await progress('reviewing', identity=identity)
                 review = await self._structured(turn['id']+'-review-'+task.id, child, Path(outcome.attempt.workspace_path),
                     'Revise as alterações desta tarefa e os resultados de verificação. Não edite nem execute commits. '
                     'Use leitura para conferir o código quando necessário. Retorne somente JSON com decision accepted/rejected e reason.\n'
@@ -596,8 +654,6 @@ class ConversationCoordinator:
             raise
         finally:
             self.active.pop(turn['id'],None)
-            for attempt in list(runs.worker_runner._active_attempts):
-                await runs.worker_runner.cancel(attempt)
 
     async def run(self, turn, conv, prompt, cwd, emit):
         self.active[turn['id']] = asyncio.current_task()

@@ -2655,6 +2655,16 @@ components:
             minimum: 0.0
           - type: 'null'
           title: Expected Route Revision
+        execute_plan:
+          type: boolean
+          title: Execute Plan
+          default: false
+        recover_attempt_id:
+          anyOf:
+          - type: string
+            maxLength: 160
+          - type: 'null'
+          title: Recover Attempt Id
         project_id:
           type: string
           title: Project Id
@@ -2670,6 +2680,7 @@ components:
           enum:
           - read-only
           - workspace-write
+          - direct-write
           title: Access Mode
           default: read-only
         route:
@@ -2679,6 +2690,7 @@ components:
         execution_mode:
           type: string
           enum:
+          - auto
           - single
           - swarm
           title: Execution Mode
@@ -2728,6 +2740,16 @@ components:
             minimum: 0.0
           - type: 'null'
           title: Expected Route Revision
+        execute_plan:
+          type: boolean
+          title: Execute Plan
+          default: false
+        recover_attempt_id:
+          anyOf:
+          - type: string
+            maxLength: 160
+          - type: 'null'
+          title: Recover Attempt Id
       additionalProperties: false
       type: object
       required:
@@ -2762,6 +2784,12 @@ components:
           maxLength: 300
           title: Target Ref
           default: ''
+        effort:
+          anyOf:
+          - type: string
+            maxLength: 16
+          - type: 'null'
+          title: Effort
       additionalProperties: false
       type: object
       title: ConversationRoute
@@ -2782,6 +2810,7 @@ components:
           anyOf:
           - type: string
             enum:
+            - auto
             - single
             - swarm
           - type: 'null'
@@ -2791,6 +2820,15 @@ components:
           - type: boolean
           - type: 'null'
           title: Auto Route
+        access_mode:
+          anyOf:
+          - type: string
+            enum:
+            - read-only
+            - workspace-write
+            - direct-write
+          - type: 'null'
+          title: Access Mode
       additionalProperties: false
       type: object
       required:
@@ -2798,6 +2836,17 @@ components:
       - expected_revision
       - idempotency_key
       title: ConversationRouteChange
+    ConversationExtension:
+      properties:
+        task_id:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Task Id
+      additionalProperties: false
+      type: object
+      title: ConversationExtension
     ConversationApplyPayload:
       type: object
       additionalProperties: false
@@ -6304,6 +6353,111 @@ paths:
               $ref: '#/components/schemas/ConversationMessagePayload'
       responses:
         '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/control-plane/conversations/{conversation_id}/discard:
+    post:
+      summary: Discard Conversation Changes
+      operationId: discard_conversation_changes_v1_control_plane_conversations__conversation_id__discard_post
+      parameters:
+      - name: conversation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Conversation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/control-plane/conversations/{conversation_id}/turns/{turn_id}/extend:
+    post:
+      summary: Extend Conversation Turn
+      operationId: extend_conversation_turn_v1_control_plane_conversations__conversation_id__turns__turn_id__extend_post
+      parameters:
+      - name: conversation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Conversation Id
+      - name: turn_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Turn Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationExtension'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/control-plane/conversations/{conversation_id}/turns/{turn_id}/recovery:
+    get:
+      summary: Review Conversation Recovery
+      operationId: review_conversation_recovery_v1_control_plane_conversations__conversation_id__turns__turn_id__recovery_get
+      parameters:
+      - name: conversation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Conversation Id
+      - name: turn_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Turn Id
+      - name: attempt_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 160
+          - type: 'null'
+          title: Attempt Id
+      - name: path
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 2048
+          - type: 'null'
+          title: Path
+      responses:
+        '200':
           description: Successful Response
           content:
             application/json:

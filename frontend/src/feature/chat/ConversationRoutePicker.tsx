@@ -2,8 +2,9 @@ import { useEffect, useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useControlPlaneClient } from '@/hook/useControlPlaneClient';
-import { ConversationRoute, routeSelection } from './conversationTypes';
+import { CatalogModel, ConversationRoute, routeSelection } from './conversationTypes';
 import { ChatChoice } from './ChatDialog';
+import { ModelIdentity } from './ModelIdentity';
 
 interface Target {
   id: string;
@@ -17,7 +18,7 @@ interface Catalog {
   models_status?: string;
   combos: Target[];
   models: Target[];
-  direct_models: { id: string; name: string }[];
+  direct_models: CatalogModel[];
 }
 const field =
   'min-h-11 w-full rounded-lg border border-[#666] bg-[#1C1C1C] px-3 py-2 text-sm text-[#E8E8E8]';
@@ -154,7 +155,7 @@ export function ConversationRoutePicker({
           <span className="mb-1 block text-sm text-[#D1D1D1]">Conexão</span>
           <div className="chat-agent-options">
             {[
-              { id: 'direct', name: 'Conta do agente' },
+              { id: 'direct', name: value.executor === 'codex' ? 'Minha conta do Codex' : 'Minha conta do Claude' },
               { id: 'omniroute', name: 'OmniRoute' },
             ].map((option) => (
               <label key={option.id}>
@@ -169,6 +170,7 @@ export function ConversationRoutePicker({
                       connection_mode: option.id as ConversationRoute['connection_mode'],
                       target_kind: 'model',
                       target_ref: '',
+                      effort: undefined,
                     })
                   }
                 />
@@ -183,9 +185,14 @@ export function ConversationRoutePicker({
               <ChatChoice
                 label="Modelo"
                 value={value.target_ref}
-                options={[{ id: '', name: 'Padrão do agente' }, ...(catalog?.direct_models ?? [])]}
+                options={[{ id: '', name: 'Padrão da conta' }, ...(catalog?.direct_models ?? []).map((model) => ({
+                  ...model,
+                  display: <ModelIdentity route={{ ...value, target_ref: model.id }}
+                    label={model.name} />,
+                }))]}
                 disabled={disabled || testing}
-                onChange={(id) => update({ ...value, target_ref: id, target_kind: 'model' })}
+                onChange={(id) => update({ ...value, target_ref: id, target_kind: 'model',
+                  effort: value.target_ref === id ? value.effort : undefined })}
               />
             </>
           ) : (
@@ -281,13 +288,16 @@ export function ConversationRoutePicker({
                           className="mb-1 min-h-11 w-full rounded border border-[#666] px-3 py-2 text-left text-sm disabled:opacity-60"
                           onClick={() => {
                             update(
-                              { ...value, target_kind: t.target_kind, target_ref: t.name },
+                              { ...value, target_kind: t.target_kind, target_ref: t.name, effort: undefined },
                               t.compatibility === 'verified',
                             );
                             setOpen(false);
                           }}
                         >
-                          <span className="block break-words font-medium">{t.name}</span>
+                          <span className="block break-words font-medium">
+                            {t.target_kind === 'combo' ? t.name :
+                              <ModelIdentity route={{ ...value, target_kind: 'model', target_ref: t.name }} />}
+                          </span>
                           <span className="block text-xs text-[#D1D1D1]">
                             {t.target_kind === 'combo' ? 'Combo' : 'Modelo'}
                             {t.reason ? ` · ${t.reason}` : ''}
@@ -387,7 +397,7 @@ export function ConversationRoutePicker({
                 onClick={() => void test()}
                 aria-busy={testing}
               >
-                {testing ? 'Testando ferramentas e continuidade…' : 'Testar combinação'}
+                {testing ? 'Validando o combo…' : 'Testar combinação'}
               </button>
             )}
           </div>
@@ -399,8 +409,7 @@ export function ConversationRoutePicker({
           )}
           {value.target_ref && !ready && !testing && (
             <p>
-              Antes do primeiro envio, teste se esta combinação consegue usar arquivos e manter o
-              contexto.
+              O OmniRoute respondeu. Valide esta rota uma vez para liberar o envio.
             </p>
           )}
           {description.isError && (

@@ -1,4 +1,4 @@
-import { ModelIdentity } from '@/feature/chat/ModelIdentity';
+import { EffortMetadata, ModelIdentity } from '@/feature/chat/ModelIdentity';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -84,7 +84,7 @@ export function AgentInspector({
             {node.title}
           </h2>
           <p>
-            {node.role === 'validation' ? 'Hydra · Verificação local' : <ModelIdentity identity={node.identity} />}
+            {node.role === 'validation' ? 'Hydra · Verificação local' : <ModelIdentity identity={node.identity} route={node.route} />}
           </p>
         </div>
         <button className="canvas-icon-button" onClick={onClose} aria-label="Fechar detalhes">
@@ -103,7 +103,12 @@ export function AgentInspector({
           </div>
           <div>
             <dt className="text-[var(--text-muted)]">{node.route.target_kind === 'combo' ? 'Combo solicitado' : 'Modelo solicitado'}</dt>
-            <dd className="break-all">{node.route.target_ref || 'Padrão do agente'}</dd>
+            <dd>{node.route.target_kind === 'combo' ? node.route.target_ref : node.route.target_ref
+              ? <ModelIdentity route={node.route} /> : 'Padrão da conta'}</dd>
+          </div>
+          <div>
+            <dt className="text-[var(--text-muted)]">Esforço</dt>
+            <dd><EffortMetadata identity={node.identity} route={node.route} /></dd>
           </div>
           {node.routeReason && <div>
             <dt className="text-[var(--text-muted)]">Motivo da escolha</dt>
@@ -111,7 +116,7 @@ export function AgentInspector({
           </div>}
           {node.identity && <div>
             <dt className="text-[var(--text-muted)]">Origem do modelo</dt>
-            <dd>{node.identity.source === 'cli' ? 'Evento da CLI' : 'Resposta do OmniRoute'}</dd>
+            <dd>{node.identity.source.startsWith('omniroute') ? 'Resposta do OmniRoute' : 'Registro do agente'}</dd>
           </div>}
         </dl>
       )}
@@ -120,7 +125,7 @@ export function AgentInspector({
           <summary className="min-h-6 cursor-pointer">Tentativas</summary>
           <ol className="space-y-1">
             {node.attempts.map((attempt) => (
-              <li key={attempt.id}>{attempt.ordinal}. <ModelIdentity identity={attempt.identity} /></li>
+              <li key={attempt.id}>{attempt.ordinal}. <ModelIdentity identity={attempt.identity} route={attempt.route} /> · <EffortMetadata identity={attempt.identity} route={attempt.route} /></li>
             ))}
           </ol>
         </details>

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
 from hydra_orch.core.redaction import redact
-from hydra_orch.core.model_selection import model_rank, observed_quota, unit_price
+from hydra_orch.core.model_selection import EFFORT_LEVELS, known_effort, model_rank, observed_quota, unit_price
 from hydra_orch.model import ContractViolation
 
 
@@ -25,6 +25,7 @@ class ConversationRoute(BaseModel):
     connection_mode: Literal['direct', 'omniroute'] = 'direct'
     target_kind: Literal['model', 'combo'] = 'model'
     target_ref: str = Field(default='', max_length=300)
+    effort: str | None = Field(default=None, max_length=16)
 
     def checked(self):
         if any(ord(c) < 32 for c in self.target_ref) or self.target_ref != self.target_ref.strip():
@@ -33,12 +34,24 @@ class ConversationRoute(BaseModel):
             raise ContractViolation('route_invalid', 'Combos exigem conexão OmniRoute.')
         if self.connection_mode == 'omniroute' and not self.target_ref:
             raise ContractViolation('route_invalid', 'Escolha o modelo ou combo do OmniRoute.')
+        if self.effort is not None and not known_effort(self.effort):
+            raise ContractViolation('effort_unsupported', 'Escolha um nível de esforço compatível.')
+        if self.effort and self.connection_mode == 'omniroute':
+            raise ContractViolation('effort_unsupported', 'O nível de esforço desta rota é definido no OmniRoute.')
+        if self.effort and not self.target_ref:
+            raise ContractViolation('effort_unsupported', 'Escolha um modelo para ajustar seu esforço.')
         return self
+
+
+def selection_of(route: dict) -> dict:
+    """Keep None out of the legacy route and certificate fingerprints."""
+    keys = ('executor', 'connection_mode', 'target_kind', 'target_ref', 'effort')
+    return {key: route[key] for key in keys if route.get(key) is not None}
 
 
 def route_from(conversation):
     raw = conversation.get('route_json') or '{}'
-    return json.loads(raw) if raw != '{}' else ConversationRoute(executor=conversation['executor']).model_dump()
+    return json.loads(raw) if raw != '{}' else ConversationRoute(executor=conversation['executor']).model_dump(exclude_none=True)
 
 
 def identity(value):
@@ -47,11 +60,16 @@ def identity(value):
 
 def direct_models(executor):
     if executor == 'claude':
-        return [{'id': x, 'name': x.capitalize(), 'supports_vision': True} for x in ('sonnet', 'opus', 'haiku')]
+        return [{'id': x, 'name': x.capitalize(), 'company': 'anthropic', 'supports_vision': True,
+                 'effort_levels': ['low', 'medium', 'high'] if x in {'sonnet', 'opus'} else []}
+                for x in ('sonnet', 'opus', 'haiku')]
     try:
         cache = Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex'))) / 'models_cache.json'
         data = json.loads(cache.read_text(encoding='utf-8'))
         return [{'id': m['slug'], 'name': m.get('display_name', m['slug']),
+                 'effort_levels': [level for level in EFFORT_LEVELS if any(
+                     isinstance(item, dict) and item.get('effort') == level
+                     for item in m.get('supported_reasoning_levels') or ())],
                  **{k: m[k] for k in ('context_window', 'input_modalities', 'supports_reasoning') if k in m}}
                 for m in data.get('models', [])
                 if m.get('visibility') == 'list' and isinstance(m.get('slug'), str) and 'auto-review' not in m['slug']]
@@ -179,13 +197,15 @@ class ConversationRoutes:
 
     async def describe(self, selection, *, refresh=False, _catalog_raw=None, _evidence=None):
         route = ConversationRoute.model_validate(selection).checked()
-        value = route.model_dump()
+        value = route.model_dump(exclude_none=True)
         metadata = {'cli_version':await self.version(route.executor),
                     'protocol':'codex_jsonl' if route.executor=='codex' else 'claude_stream_json'}
         if route.connection_mode == 'direct':
-            known = {m['id'] for m in direct_models(route.executor)}
+            known = {m['id']: m for m in direct_models(route.executor)}
             if route.target_ref and route.target_ref not in known:
                 raise ContractViolation('route_invalid', 'O modelo não está no catálogo local deste agente. Atualize a lista.')
+            if route.effort and route.effort not in known[route.target_ref].get('effort_levels', []):
+                raise ContractViolation('effort_unsupported', 'O modelo selecionado não oferece esse nível de esforço.')
             return {**value, **metadata, 'fingerprint': identity({**value,**metadata}), 'compatibility': 'verified', 'reason': 'Conexão nativa do agente.'}
         raw = _catalog_raw if _catalog_raw is not None else await self.raw(refresh, include_models=route.target_kind == 'model')
         if raw['status'] != 'connected':
@@ -227,6 +247,8 @@ class ConversationRoutes:
 
     async def choose(self, route, *, category, image=False, context=0, quota=None, excluded_target=None):
         """Keep the configured executor and connection. Promote only admissible targets."""
+        if route.get('effort'):
+            return route, 'Modelo e esforço escolhidos no pedido.'
         quota = quota or {}
         if route['connection_mode'] == 'direct':
             entries = direct_models(route['executor'])

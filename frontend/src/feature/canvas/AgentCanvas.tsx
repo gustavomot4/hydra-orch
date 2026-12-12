@@ -498,7 +498,7 @@ export function AgentCanvas({
                   </span>
                   <strong>{node.title}</strong>
                   <span className="agent-node-executor">
-                    {node.role === 'validation' ? 'Hydra · Verificação local' : <ModelIdentity identity={node.identity} />}
+                    {node.role === 'validation' ? 'Hydra · Verificação local' : <ModelIdentity identity={node.identity} route={node.route} />}
                   </span>
                   <span className={`canvas-status tone-${state.tone}`}>
                     <span aria-hidden="true">{state.symbol}</span>

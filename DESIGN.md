@@ -102,6 +102,8 @@ Referências primárias consultadas para interação e eventos: [Claude Code int
 
 ## Acompanhamento do trabalho coordenado
 
+A configuração comum fica junto ao compositor em controles separados para modelo, esforço e acesso. Detalhes de conexão e coordenação abrem sob demanda. Na conversa, usar a marca e o nome da fabricante com o modelo registrado. Distinguir a escolha, o modelo informado pelo provedor e o esforço solicitado. A lista de tarefas usa linhas compactas, marca de conclusão e indicação escrita do estado ativo ou interrompido. Atividades mostram a ação mais recente com histórico expansível. Quando o trabalho termina, o acesso escolhido determina se o usuário aceita alterações para a pasta ou as encontra já salvas.
+
 Conversa e Área de trabalho distinguem edição por agente de verificação local. Validações mostram Hydra como executor, checks observados, duração e saída registrada; não recebem revisão de agente fictícia. Planos mistos conservam ambas as operações no mapa. Um turno interrompido não continua exibindo uma tarefa como se estivesse trabalhando.
 
 Na conversa, o plano usa uma lista compacta com tipo, estado em texto e ícone, contagem de conclusões observadas e detalhes recolhíveis. Comandos, caminhos e logs aparecem sob demanda. Detalhes de checks usam a mesma apresentação na conversa e no inspetor. A fonte usa rem, espaços em passos de 4px, bordas e cores dos tokens existentes, linhas com alvo de 44px e texto quebrável em telas pequenas e zoom. Nenhuma troca de identidade visual.

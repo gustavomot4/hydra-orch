@@ -16,6 +16,21 @@ O programa começa pela porta 8000 e escolhe uma porta livre se ela estiver ocup
 
 Não é preciso abrir Vite, copiar um token ou lembrar duas portas para o uso pelo executável. Servidores iniciados manualmente continuam disponíveis como configuração avançada.
 
+## Configurar e acompanhar um pedido
+
+Escolha a pasta, escreva o pedido e envie. O Novo chat começa em **Revisar antes**, com coordenação **Automática**. Use os controles junto do campo de mensagem para ajustar modelo, esforço e acesso. Em **Avançado**, você pode usar um agente, solicitar uma equipe ou ativar a escolha automática de modelo separadamente.
+
+- **Minha conta do Codex** ou **Minha conta do Claude** usa o login do agente local. **OmniRoute** encaminha ao modelo ou combo escolhido no gateway. A seleção fica na pasta para os próximos chats. Quando o combo ainda precisa ser validado, use **Testar combinação**. Esse teste executa ferramentas em uma pasta de teste e pode usar cota. O Hydra conserva a seleção e o texto do pedido se a rota ficar indisponível.
+- **Só planejar** consulta a cópia do projeto em leitura. **Executar plano** continua o plano na mesma conversa e libera a edição em cópia quando necessário.
+- **Revisar antes** mantém as alterações em cópia separada. **Aceitar tudo** aplica os arquivos no projeto após a verificação de conflitos. **Revisar arquivos** abre a comparação, e **Descartar alterações** restaura a cópia e guarda a revisão rejeitada no runtime. Em projetos Git, a cópia inicial parte do último commit.
+- **Editar direto** executa o Codex na pasta original com permissão de escrita para o projeto. A opção pode ser lembrada explicitamente por pasta. Ela usa um agente por pedido. [Permissões e sandbox do Codex](https://learn.chatgpt.com/docs/agent-approvals-security).
+
+A conversa exibe a fabricante e o modelo registrado, quando disponíveis. O nível exibido pode ser o solicitado ou o informado pelo agente ou pelo gateway. A lista de tarefas acompanha o estado comunicado pelos agentes. **Atividade** permite abrir o histórico de ferramentas, mensagens de progresso e resumos fornecidos ao chat. [Eventos do Codex CLI](https://github.com/openai/codex/blob/main/codex-rs/exec/src/exec_events.rs) e [esforço do Claude Code](https://code.claude.com/docs/en/cli-reference).
+
+O prazo original por tarefa coordenada é de 10 minutos na configuração padrão. **Dar mais tempo** libera uma única extensão de até cinco minutos. O Hydra também pode usá-la automaticamente quando houver atividade recente. Em uma interrupção, **Arquivos preservados** abre as diferenças disponíveis. **Retomar na cópia** importa a tentativa selecionada quando os caminhos e arquivos forem compatíveis e cria um novo turno no mesmo chat.
+
+Marcas adicionais usadas no seletor de modelos vêm dos materiais oficiais do [Google](https://about.google/intl/us_en/brand-resource-center/) e da [SpaceX Super Intelligence](https://spacexsi.com/brand).
+
 ## OmniRoute junto com o Hydra
 
 Desde 15/11/2026, o início pelo executável habilita a partida automática do gateway. O Hydra consulta a saúde do endereço configurado antes de iniciar qualquer processo. Se o OmniRoute já estiver pronto, reutiliza essa instância. Se a porta local estiver livre, executa a instalação existente com `serve --daemon --no-open --no-tray --port <porta>` e aguarda a saúde por até aproximadamente 35 segundos, sem abrir outro navegador ou console.

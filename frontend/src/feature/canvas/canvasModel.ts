@@ -1,3 +1,4 @@
+import { activityLabel } from '@/feature/chat/activityLabel';
 import { RunDetailSnapshot, BackendTask } from '@/feature/chat/chatTypes';
 import {
   CoordinationCheck,
@@ -104,6 +105,15 @@ export function graphFromConversation(
     chat.turns.findLast((t) => ['running', 'stopping'].includes(t.state)) ?? chat.turns.at(-1);
   if (!turn) return { nodes: [], edges: [] };
   const route = turn.effective_route ?? turn.route ?? chat.route;
+  const lastActions = new Map<string, string>();
+  if (['running', 'stopping'].includes(turn.state)) {
+    for (const event of chat.tools ?? []) {
+      if (event.turn_id === turn.id && (event.type.startsWith('tool.') || event.type === 'agent.update')) {
+        const label = activityLabel(event);
+        if (label) lastActions.set(event.payload.task_id ?? '', label);
+      }
+    }
+  }
   const graph: CanvasGraph = {
     nodes: [
       {
@@ -117,7 +127,7 @@ export function graphFromConversation(
         routeReason: turn.context_checkpoint?.route_reason,
         state: turn.state,
         action:
-          turn.error ||
+          turn.error || lastActions.get('') ||
           (turn.response
             ? lastLine(turn.response)
             : turn.coordination?.phase === 'running'
@@ -137,7 +147,7 @@ export function graphFromConversation(
     ],
     edges: [],
   };
-  if (run) appendRun(graph, run, chat.id, turn);
+  if (run) appendRun(graph, run, chat.id, turn, lastActions);
   (turn.coordination?.plan?.tasks ?? []).forEach((t) => {
     const progress = turn.coordination?.tasks?.[t.id];
     const presentation = taskState(t, progress, turn.state);
@@ -163,7 +173,7 @@ export function graphFromConversation(
       state: presentation.state,
       action:
         progress?.review ||
-        progress?.summary ||
+        progress?.summary || lastActions.get(t.id) ||
         progress?.reason ||
         (chat.access_mode === 'read-only'
           ? 'Plano em leitura; execução não iniciada'
@@ -248,6 +258,7 @@ function appendRun(
   run: RunDetailSnapshot,
   conversationId?: string,
   turn?: ConversationTurn,
+  lastActions?: Map<string, string>,
 ) {
   const ids = new Set(run.tasks.map((t) => t.id));
   const reviews: CanvasMessage[] = [];
@@ -272,10 +283,10 @@ function appendRun(
       route: progress?.route,
       routeReason: progress?.reason,
       attempts: progress?.attempts,
-      state: progress?.state === 'repairing' ? 'repairing' : task.status,
+      state: progress?.state ?? task.status,
       action:
         result?.failures?.[0]?.message ||
-        result?.summary ||
+        result?.summary || (planTask && lastActions?.get(planTask.id)) ||
         (attempt ? 'Execução registrada' : 'Aguardando início'),
       messages: [
         { author: 'Tarefa', text: task.spec.objective },

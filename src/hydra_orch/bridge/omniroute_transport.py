@@ -71,6 +71,7 @@ def codex_transport(base_url, upstream_key, target, *, accept_requested_model=Fa
                         self.send_header('Cache-Control', 'no-store')
                         self.end_headers()
                         pending = ''
+                        last_model, last_effort = None, None
                         for chunk in response.iter_raw():
                             if stopped.is_set():
                                 break
@@ -82,11 +83,18 @@ def codex_transport(base_url, upstream_key, target, *, accept_requested_model=Fa
                                 if line.startswith('data: '):
                                     try:
                                         event = json.loads(line[6:])
-                                        model = event.get('response', {}).get('model')
+                                        upstream = event.get('response') or {}
+                                        model = upstream.get('model')
                                         if (isinstance(model, str) and (model != target or accept_requested_model)
                                                 and model not in observed['models'] and len(observed['models']) < 50):
                                             observed['models'].append(model)
-                                    except (ValueError, AttributeError):
+                                        if isinstance(model, str) and (model != target or accept_requested_model):
+                                            reasoning = upstream.get('reasoning')
+                                            effort = reasoning.get('effort') if isinstance(reasoning, dict) else None
+                                            last_effort = effort or (last_effort if last_model == model else None)
+                                            last_model = model
+                                            observed['latest'] = (model, last_effort)
+                                    except (ValueError, AttributeError, TypeError):
                                         pass
                             if len(pending) > 65536:
                                 pending = ''
